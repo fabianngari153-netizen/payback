@@ -24,7 +24,8 @@ class ProceduralTextures(
     val glassBuildingTex: Int,
     val brickBuildingTex: Int,
     val sandTex: Int,
-    val waterTex: Int
+    val waterTex: Int,
+    val shadowTex: Int
 ) {
     companion object {
         fun generateAll(): ProceduralTextures {
@@ -36,7 +37,8 @@ class ProceduralTextures(
                 glassBuildingTex = uploadBitmap(createGlassTowerBitmap()),
                 brickBuildingTex = uploadBitmap(createBrickBuildingBitmap()),
                 sandTex = uploadBitmap(createSandBitmap()),
-                waterTex = uploadBitmap(createWaterBitmap())
+                waterTex = uploadBitmap(createWaterBitmap()),
+                shadowTex = uploadBitmap(createSoftShadowBitmap(), clamp = true)
             )
         }
 
@@ -46,85 +48,93 @@ class ProceduralTextures(
             return uploadBitmap(bmp)
         }
 
-        private fun uploadBitmap(bmp: Bitmap): Int {
+        private fun uploadBitmap(bmp: Bitmap, clamp: Boolean = false): Int {
             val ids = IntArray(1)
             GLES20.glGenTextures(1, ids, 0)
             val id = ids[0]
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, id)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT)
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT)
+            val wrap = if (clamp) GLES20.GL_CLAMP_TO_EDGE else GLES20.GL_REPEAT
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, wrap)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, wrap)
             GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
             GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
             bmp.recycle()
             return id
         }
 
-        /** Realistic speckled dark asphalt tarmac with subtle aggregate grain & wear lines. */
+        /** Gritty weathered dark urban asphalt with tire-track polish, aggregate stone & cracks. */
         private fun createAsphaltBitmap(): Bitmap {
-            val s = 256
+            val s = 128
             val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
             val rng = Random(42)
             val px = IntArray(s * s)
             for (y in 0 until s) {
-                // Subtle longitudinal tire-wear polish strips
-                val wear = 0.06f * sin(y * Math.PI * 4.0 / s).toFloat()
+                val lane = ((y % 64) - 32).toFloat() / 32f
+                val track = -0.055f * kotlin.math.exp(-(lane * lane) * 7.5f)
                 for (x in 0 until s) {
-                    val grain = (rng.nextFloat() - 0.5f) * 0.14f
-                    val coarse = (sin(x * 0.11) * cos(y * 0.09) * 0.035).toFloat()
-                    val v = (0.24f + grain + coarse + wear).coerceIn(0.10f, 0.44f)
-                    val r = (v * 242).toInt().coerceIn(0, 255)
-                    val g = (v * 246).toInt().coerceIn(0, 255)
-                    val b = (v * 255).toInt().coerceIn(0, 255)
+                    val grain = (rng.nextFloat() - 0.5f) * 0.16f
+                    val coarse = (sin(x * 0.19) * cos(y * 0.17) * 0.04).toFloat()
+                    val v = (0.175f + grain + coarse + track).coerceIn(0.06f, 0.34f)
+                    val r = (v * 232).toInt().coerceIn(0, 255)
+                    val g = (v * 238).toInt().coerceIn(0, 255)
+                    val b = (v * 252).toInt().coerceIn(0, 255)
                     px[y * s + x] = Color.rgb(r, g, b)
                 }
             }
             bmp.setPixels(px, 0, s, 0, 0, s, s)
-            // Subtle micro-cracks & aggregate specks
             val canvas = Canvas(bmp)
             val crackPaint = Paint().apply {
-                color = Color.argb(65, 22, 24, 30)
-                strokeWidth = 1.4f
+                color = Color.argb(95, 14, 15, 20)
+                strokeWidth = 1.3f
                 isAntiAlias = true
             }
             for (i in 0 until 6) {
                 var cx = rng.nextFloat() * s
                 var cy = rng.nextFloat() * s
-                for (seg in 0 until 5) {
-                    val nx = cx + (rng.nextFloat() - 0.5f) * 28f
-                    val ny = cy + (rng.nextFloat() - 0.5f) * 28f
+                for (seg in 0 until 4) {
+                    val nx = cx + (rng.nextFloat() - 0.5f) * 18f
+                    val ny = cy + (rng.nextFloat() - 0.5f) * 18f
                     canvas.drawLine(cx, cy, nx, ny, crackPaint)
                     cx = nx; cy = ny
                 }
+            }
+            val patchPaint = Paint().apply {
+                color = Color.argb(38, 18, 20, 26)
+                isAntiAlias = true
+            }
+            for (i in 0 until 3) {
+                val px0 = rng.nextFloat() * s
+                val py0 = rng.nextFloat() * s
+                canvas.drawRect(px0, py0, px0 + 16f + rng.nextFloat() * 18f, py0 + 12f + rng.nextFloat() * 16f, patchPaint)
             }
             return bmp
         }
 
         /** Realistic concrete sidewalk paving tiles with grout joints & weathering. */
         private fun createSidewalkBitmap(): Bitmap {
-            val s = 256
+            val s = 128
             val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
             val rng = Random(99)
             canvas.drawColor(Color.rgb(174, 176, 180))
 
-            val tileSize = 64
+            val tileSize = 32
             val p = Paint()
             for (gy in 0 until 4) {
                 for (gx in 0 until 4) {
                     val shade = 166 + rng.nextInt(-10, 14)
                     p.color = Color.rgb(shade, shade + 1, shade + 3)
                     canvas.drawRect(
-                        (gx * tileSize + 2).toFloat(),
-                        (gy * tileSize + 2).toFloat(),
-                        ((gx + 1) * tileSize - 2).toFloat(),
-                        ((gy + 1) * tileSize - 2).toFloat(),
+                        (gx * tileSize + 1).toFloat(),
+                        (gy * tileSize + 1).toFloat(),
+                        ((gx + 1) * tileSize - 1).toFloat(),
+                        ((gy + 1) * tileSize - 1).toFloat(),
                         p
                     )
                 }
             }
-            // Subtle concrete grain
             val px = IntArray(s * s)
             bmp.getPixels(px, 0, s, 0, 0, s, s)
             for (i in px.indices) {
@@ -137,11 +147,9 @@ class ProceduralTextures(
                 )
             }
             bmp.setPixels(px, 0, s, 0, 0, s, s)
-
-            // Crisp expansion joints
             val line = Paint().apply {
                 color = Color.rgb(92, 96, 104)
-                strokeWidth = 2.5f
+                strokeWidth = 1.6f
             }
             for (k in 0..4) {
                 val pos = k * tileSize.toFloat()
@@ -151,19 +159,20 @@ class ProceduralTextures(
             return bmp
         }
 
-        /** Lush textured grass turf with fine blade variations. */
+        /** Grounded realistic desaturated urban park turf with organic soil variation. */
         private fun createGrassBitmap(): Bitmap {
-            val s = 256
+            val s = 128
             val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
             val rng = Random(123)
             val px = IntArray(s * s)
             for (y in 0 until s) {
                 for (x in 0 until s) {
-                    val wave = (sin(x * 0.08) * sin(y * 0.08) * 16).toInt()
-                    val n = rng.nextInt(-18, 19)
-                    val r = (66 + wave / 2 + n / 2).coerceIn(28, 128)
-                    val g = (128 + wave + n).coerceIn(72, 185)
-                    val b = (58 + wave / 3 + n / 3).coerceIn(24, 110)
+                    val wave = (sin(x * 0.14) * cos(y * 0.18) * 14).toInt()
+                    val patch = (sin(x * 0.06 + y * 0.05) * 9).toInt()
+                    val n = rng.nextInt(-15, 16)
+                    val r = (54 + wave / 2 + patch / 2 + n / 2).coerceIn(26, 98)
+                    val g = (84 + wave + patch + n).coerceIn(46, 134)
+                    val b = (44 + wave / 3 + n / 3).coerceIn(20, 82)
                     px[y * s + x] = Color.rgb(r, g, b)
                 }
             }
@@ -327,20 +336,40 @@ class ProceduralTextures(
 
         /** Seamless ocean wave caustic shimmer texture. */
         private fun createWaterBitmap(): Bitmap {
-            val s = 256
+            val s = 128
             val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
             val px = IntArray(s * s)
             for (y in 0 until s) {
                 for (x in 0 until s) {
-                    val w1 = sin(x * 0.098 + y * 0.049)
-                    val w2 = cos(y * 0.123 - x * 0.074)
-                    val w3 = sin((x + y) * 0.147)
+                    val w1 = sin(x * 0.196 + y * 0.098)
+                    val w2 = cos(y * 0.246 - x * 0.148)
+                    val w3 = sin((x + y) * 0.294)
                     val crest = ((w1 + w2 + w3) / 3.0).toFloat()
                     val foam = if (crest > 0.56f) (crest - 0.56f) * 2.1f else 0f
                     val r = (18 + crest * 18 + foam * 165).toInt().coerceIn(8, 225)
                     val g = (108 + crest * 34 + foam * 125).toInt().coerceIn(55, 240)
                     val b = (158 + crest * 42 + foam * 85).toInt().coerceIn(95, 255)
                     px[y * s + x] = Color.rgb(r, g, b)
+                }
+            }
+            bmp.setPixels(px, 0, s, 0, 0, s, s)
+            return bmp
+        }
+
+        /** Soft radial feathered mask (white RGB + quadratic alpha falloff) for shadows, light pools & rotor blur! */
+        private fun createSoftShadowBitmap(): Bitmap {
+            val s = 64
+            val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+            val px = IntArray(s * s)
+            val half = (s - 1) * 0.5f
+            for (y in 0 until s) {
+                val dy = (y - half) / half
+                for (x in 0 until s) {
+                    val dx = (x - half) / half
+                    val d = kotlin.math.sqrt(dx * dx + dy * dy).coerceIn(0f, 1f)
+                    val falloff = (1f - d) * (1f - d)
+                    val alpha = (falloff * 230f).toInt().coerceIn(0, 255)
+                    px[y * s + x] = Color.argb(alpha, 255, 255, 255)
                 }
             }
             bmp.setPixels(px, 0, s, 0, 0, s, s)

@@ -100,6 +100,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                         isRecord = true
                     }
                 }
+                GameMode.CONQUEST -> {
+                    if (score > prefs.bestConquestScore) {
+                        prefs.bestConquestScore = score
+                        isRecord = true
+                    }
+                }
+            }
+            if (sim.busted) {
+                prefs.totalCash = (prefs.totalCash - 150).coerceAtLeast(0)
             }
             _uiState.update {
                 it.copy(
@@ -182,14 +191,30 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(steeringStyle = next) }
     }
 
+    fun onAppBackgrounded() {
+        audio.mutedByLifecycle = true
+        audio.stopAll()
+        if (sim.screenState == ScreenState.PLAYING) {
+            sim.screenState = ScreenState.PAUSED
+            _uiState.update { it.copy(screenState = ScreenState.PAUSED) }
+        }
+    }
+
+    fun onAppForegrounded() {
+        audio.mutedByLifecycle = false
+    }
+
     fun toggleSound() {
         val next = !_uiState.value.soundEnabled
         prefs.soundEnabled = next
         audio.enabled = next
+        if (!next) audio.stopAll()
         _uiState.update { it.copy(soundEnabled = next) }
     }
 
     fun startGame(mode: GameMode = _uiState.value.selectedMode) {
+        audio.stopAll()
+        audio.mutedByLifecycle = false
         sim.matchConfig = _uiState.value.matchConfig
         sim.resetWorld(mode, startPlaying = true)
         _uiState.update {
@@ -203,6 +228,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun pauseGame() {
+        audio.stopAll()
         if (sim.screenState == ScreenState.PLAYING) {
             sim.screenState = ScreenState.PAUSED
             _uiState.update { it.copy(screenState = ScreenState.PAUSED) }
@@ -211,12 +237,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resumeGame() {
         if (sim.screenState == ScreenState.PAUSED) {
+            audio.mutedByLifecycle = false
             sim.screenState = ScreenState.PLAYING
             _uiState.update { it.copy(screenState = ScreenState.PLAYING) }
         }
     }
 
     fun returnToMenu() {
+        audio.stopAll()
         if (sim.cash > 0 && sim.gameMode == GameMode.FREE_ROAM) {
             prefs.totalCash += sim.cash
             if (sim.score > prefs.bestFreeRoamScore) {

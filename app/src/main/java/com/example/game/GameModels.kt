@@ -15,7 +15,8 @@ enum class GameMode(val displayLabel: String) {
     RACE("STREET RACE"),
     KINGPIN("KINGPIN"),
     SWAG("CAPTURE SWAG"),
-    BRAWL("KNOCKOUT")
+    BRAWL("KNOCKOUT"),
+    CONQUEST("TURF WARS")
 }
 
 enum class TrafficDensity(val label: String, val count: Int) {
@@ -395,6 +396,10 @@ enum class AudioEvent {
     ROCKET_BOOM,
     WEAPON_SWITCH,
     HELI_ROTOR,
+    ENGINE_REV,
+    TIRE_SCREECH,
+    BUSTED_STING,
+    FOOTSTEP,
     JUMP,
     NITRO_START,
     CHECKPOINT,
@@ -426,6 +431,7 @@ enum class RadarBlipKind {
     CROWN,
     SWAG_BAG,
     SWAG_BASE,
+    TURF_ZONE,
     PICKUP
 }
 
@@ -467,6 +473,8 @@ data class HudSnapshot(
     val eventBannerColor: Long = 0xFFFFC933,
     val blips: List<RadarBlip> = emptyList(),
     val finished: Boolean = false,
+    val busted: Boolean = false,
+    val arrestProgress: Float = 0f,
     val finalRank: Int = 1,
     val finalTimeSeconds: Float = 0f,
     val isNewRecord: Boolean = false,

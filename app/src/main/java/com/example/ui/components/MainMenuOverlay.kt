@@ -122,6 +122,7 @@ fun MainMenuOverlay(
                                             GameMode.RACE -> "${bestScore}s"
                                             GameMode.SWAG -> "$bestScore bags"
                                             GameMode.BRAWL -> "$bestScore KOs"
+                                            GameMode.CONQUEST -> "$bestScore pts"
                                             else -> "$bestScore"
                                         },
                                         style = MaterialTheme.typography.labelMedium,
@@ -430,6 +431,17 @@ fun MainMenuOverlay(
                             onClick = { onSelectMode(GameMode.BRAWL) }
                         )
                     }
+                    CompactModeCard(
+                        title = stringResource(R.string.mode_conquest),
+                        desc = "Capture & hold zones A, B & C across the city",
+                        drawableRes = R.drawable.img_mode_freeroam_1798283054570,
+                        icon = Icons.Default.GpsFixed,
+                        accent = ElectricCyan,
+                        selected = selectedMode == GameMode.CONQUEST,
+                        tag = "mode_conquest",
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { onSelectMode(GameMode.CONQUEST) }
+                    )
                 }
             }
         }

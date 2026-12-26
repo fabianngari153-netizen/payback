@@ -3,6 +3,7 @@ package com.example.game.gl
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
+import android.util.Log
 import com.example.game.*
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -58,6 +59,9 @@ class CityGLRenderer(
     private lateinit var vehicleMeshes: Map<VehicleKind, VehicleMeshPair>
     private lateinit var wheelMesh: GpuMesh
     private lateinit var boxMesh: GpuMesh
+    private lateinit var sphereMesh: GpuMesh
+    private lateinit var capsuleMesh: GpuMesh
+    private lateinit var cylinderZMesh: GpuMesh
     private lateinit var shadowMesh: GpuMesh
     private lateinit var ringMesh: GpuMesh
     private lateinit var lightConeMesh: GpuMesh
@@ -75,8 +79,10 @@ class CityGLRenderer(
     private var aspectRatio = 1.6f
     private var lastFrameNanos = 0L
     private var hudEmitAccum = 0f
+    private var initStage = 0
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        initStage = 0
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         GLES20.glDisable(GLES20.GL_CULL_FACE)
         GLES20.glEnable(GLES20.GL_BLEND)
@@ -117,10 +123,7 @@ class CityGLRenderer(
         aSkyPosHandle = GLES20.glGetAttribLocation(skyProgram, "aPos")
         aSkyUvHandle = GLES20.glGetAttribLocation(skyProgram, "aUv")
 
-        textures = ProceduralTextures.generateAll()
-        cityBatches = MeshBuilder.buildCityBatches(sim.world)
-        vehicleMeshes = VehicleMeshFactory.buildAll()
-        wheelMesh = VehicleMeshFactory.buildWheel()
+        // Build only lightweight primitives up front so Frame 1 swaps well under 1000ms
         boxMesh = MeshBuilder.buildUnitBox()
         shadowMesh = MeshBuilder.buildShadowDisc()
         ringMesh = MeshBuilder.buildRing()
@@ -140,12 +143,14 @@ class CityGLRenderer(
         val dt = ((now - lastFrameNanos) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.05f)
         lastFrameNanos = now
 
-        sim.step(dt)
+        if (initStage >= 4) {
+            sim.step(dt)
 
-        hudEmitAccum += dt
-        if (hudEmitAccum >= 0.04f) {
-            hudEmitAccum = 0f
-            onHudUpdate(sim.buildHudSnapshot())
+            hudEmitAccum += dt
+            if (hudEmitAccum >= 0.04f) {
+                hudEmitAccum = 0f
+                onHudUpdate(sim.buildHudSnapshot())
+            }
         }
 
         val tod = sim.timeOfDay
@@ -217,6 +222,31 @@ class CityGLRenderer(
             sunGlowR, sunGlowG, sunGlowB,
             nSunX, nSunY, nSunZ
         )
+
+        // Stage heavy GPU texture & geometry uploads across frames after Frame 1 swaps
+        if (initStage < 4) {
+            when (initStage) {
+                0 -> initStage = 1
+                1 -> {
+                    textures = ProceduralTextures.generateAll()
+                    initStage = 2
+                }
+                2 -> {
+                    cityBatches = MeshBuilder.buildCityBatches(sim.world)
+                    initStage = 3
+                }
+                3 -> {
+                    vehicleMeshes = VehicleMeshFactory.buildAll()
+                    wheelMesh = VehicleMeshFactory.buildWheel()
+                    sphereMesh = MeshBuilder.buildSphere(stacks = 8, slices = 12)
+                    capsuleMesh = MeshBuilder.buildCapsuleY(stacks = 6, slices = 10)
+                    cylinderZMesh = MeshBuilder.buildCylinderZ(segments = 12)
+                    lastFrameNanos = System.nanoTime()
+                    initStage = 4
+                }
+            }
+            return
+        }
 
         // === PASS 2: Textured Blinn-Phong + Fresnel World ===
         GLES20.glUseProgram(program)
@@ -421,6 +451,46 @@ class CityGLRenderer(
                 GLES20.glUniform1f(uAlphaHandle, 1f)
             }
 
+            // Draw Turf Wars (Conquest) glowing capture zones A, B, C!
+            if (sim.gameMode == GameMode.CONQUEST) {
+                val pulse = 1f + sin(sim.worldTime * 4.5f) * 0.08f
+                for (tz in sim.turfZones) {
+                    val zr: Float; val zg: Float; val zb: Float
+                    if (tz.captured) {
+                        zr = 0.0f; zg = 0.94f; zb = 0.58f
+                    } else if (tz.progress > 0.05f) {
+                        zr = 1.0f; zg = 0.82f; zb = 0.14f
+                    } else {
+                        zr = 0.0f; zg = 0.86f; zb = 1.0f
+                    }
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, tz.x, CityConfig.STRIPE_Y + 0.11f, tz.z)
+                    Matrix.scaleM(modelMatrix, 0, 10.5f * pulse, 1f, 10.5f * pulse)
+                    GLES20.glUniform1f(uAlphaHandle, 0.86f)
+                    drawMesh(ringMesh, zr, zg, zb, 2.0f)
+
+                    // Inner progress ring filling as player holds the zone
+                    if (!tz.captured && tz.progress > 0.02f) {
+                        Matrix.setIdentityM(modelMatrix, 0)
+                        Matrix.translateM(modelMatrix, 0, tz.x, CityConfig.STRIPE_Y + 0.14f, tz.z)
+                        val prScale = 10.5f * tz.progress.coerceIn(0.05f, 1f)
+                        Matrix.scaleM(modelMatrix, 0, prScale, 1f, prScale)
+                        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.shadowTex)
+                        GLES20.glUniform1f(uAlphaHandle, 0.52f)
+                        drawMesh(shadowMesh, 1.0f, 0.86f, 0.16f, 2.2f)
+                        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.whiteTex)
+                    }
+
+                    // Towering translucent sky beacon
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, tz.x, 16f, tz.z)
+                    Matrix.scaleM(modelMatrix, 0, 2.4f, 32f, 2.4f)
+                    GLES20.glUniform1f(uAlphaHandle, if (tz.captured) 0.10f else 0.22f)
+                    drawMesh(boxMesh, zr, zg, zb, 2.0f)
+                }
+                GLES20.glUniform1f(uAlphaHandle, 1f)
+            }
+
             // Draw ALL Realistic Sculpted 3D Vehicles with clear-coat specular, Fresnel, glass & light cones!
             for (v in sim.vehicles) {
                 if (v.destroyed) continue
@@ -464,7 +534,7 @@ class CityGLRenderer(
                 )
             }
 
-            // Draw Distinct Glowing Projectiles (Pulse Bolts, Fiery Rockets, EMP Orbs)
+            // Draw Distinct Smooth Glowing Projectiles (Plasma Spheres, Cylindrical Rockets, EMP Orbs)
             for (pr in sim.projectiles) {
                 Matrix.setIdentityM(modelMatrix, 0)
                 Matrix.translateM(modelMatrix, 0, pr.x, pr.y, pr.z)
@@ -472,19 +542,20 @@ class CityGLRenderer(
                     ProjectileKind.ROCKET -> {
                         val yawDeg = Math.toDegrees(kotlin.math.atan2(pr.vx.toDouble(), pr.vz.toDouble())).toFloat()
                         Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
-                        Matrix.scaleM(modelMatrix, 0, 0.42f, 0.42f, 1.85f)
-                        drawMesh(boxMesh, 1.0f, 0.48f, 0.12f, 2.8f)
+                        Matrix.scaleM(modelMatrix, 0, 0.34f, 0.34f, 1.95f)
+                        drawMesh(cylinderZMesh, 0.72f, 0.74f, 0.78f, 0.25f)
+                        Matrix.translateM(modelMatrix, 0, 0f, 0f, -0.58f)
+                        Matrix.scaleM(modelMatrix, 0, 1.25f, 1.25f, 0.42f)
+                        drawMesh(sphereMesh, 1.0f, 0.56f, 0.16f, 3.0f)
                     }
                     ProjectileKind.EMP_ORB -> {
-                        Matrix.rotateM(modelMatrix, 0, sim.worldTime * 340f, 1f, 1f, 0f)
-                        val pulseSc = 0.85f + sin(sim.worldTime * 24f) * 0.16f
+                        val pulseSc = 0.88f + sin(sim.worldTime * 24f) * 0.16f
                         Matrix.scaleM(modelMatrix, 0, pulseSc, pulseSc, pulseSc)
-                        drawMesh(boxMesh, 0.75f, 0.42f, 1.0f, 2.6f)
+                        drawMesh(sphereMesh, 0.68f, 0.46f, 1.0f, 2.6f)
                     }
                     else -> {
-                        Matrix.rotateM(modelMatrix, 0, sim.worldTime * 400f, 0f, 1f, 1f)
-                        Matrix.scaleM(modelMatrix, 0, 0.65f, 0.65f, 0.65f)
-                        drawMesh(boxMesh, 0.0f, 0.94f, 1.0f, 2.2f)
+                        Matrix.scaleM(modelMatrix, 0, 0.56f, 0.56f, 0.56f)
+                        drawMesh(sphereMesh, 0.08f, 0.92f, 1.0f, 2.2f)
                     }
                 }
             }
@@ -500,15 +571,15 @@ class CityGLRenderer(
                 drawMesh(ringMesh, sw.r, sw.g, sw.b, 2.0f)
             }
 
-            // Draw Particles (smoke, flames, sparks, debris)
+            // Draw Smooth Volumetric Smoke/Fire/Debris Particles (ZERO square cubes!)
             for (pt in sim.particles) {
                 val a = (pt.life / pt.maxLife).coerceIn(0f, 1f)
-                GLES20.glUniform1f(uAlphaHandle, if (pt.additive) a else a * 0.68f)
+                GLES20.glUniform1f(uAlphaHandle, if (pt.additive) a * 0.92f else a * 0.56f)
                 Matrix.setIdentityM(modelMatrix, 0)
                 Matrix.translateM(modelMatrix, 0, pt.x, pt.y, pt.z)
-                val sc = pt.size * (0.4f + (1f - a) * 0.7f)
+                val sc = pt.size * (0.45f + (1f - a) * 0.95f)
                 Matrix.scaleM(modelMatrix, 0, sc, sc, sc)
-                drawMesh(boxMesh, pt.r, pt.g, pt.b, if (pt.additive) 2.0f else 0.04f)
+                drawMesh(sphereMesh, pt.r, pt.g, pt.b, if (pt.additive) 2.2f else 0.02f)
             }
             GLES20.glUniform1f(uAlphaHandle, 1f)
         }
@@ -559,13 +630,15 @@ class CityGLRenderer(
     }
 
     private fun drawDirectionalShadow(x: Float, y: Float, z: Float, radius: Float, sunX: Float, sunZ: Float) {
-        GLES20.glUniform1f(uAlphaHandle, 0.34f)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.shadowTex)
+        GLES20.glUniform1f(uAlphaHandle, 0.56f)
         Matrix.setIdentityM(modelMatrix, 0)
-        // Slightly offset shadow away from sun for grounded realistic depth!
-        Matrix.translateM(modelMatrix, 0, x - sunX * 0.55f, y, z - sunZ * 0.55f)
-        Matrix.scaleM(modelMatrix, 0, radius, 1f, radius * 1.08f)
-        drawMesh(shadowMesh, 0.04f, 0.05f, 0.09f, 0f)
+        // Slightly offset soft radial ambient-occlusion shadow away from sun!
+        Matrix.translateM(modelMatrix, 0, x - sunX * 0.45f, y, z - sunZ * 0.45f)
+        Matrix.scaleM(modelMatrix, 0, radius * 1.18f, 1f, radius * 1.26f)
+        drawMesh(shadowMesh, 0.04f, 0.05f, 0.08f, 0f)
         GLES20.glUniform1f(uAlphaHandle, 1f)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.whiteTex)
     }
 
     /** Draws sculpted contoured 3D vehicle with clear-coat paint specular, dark trim, glossy glass, light cones & siren bounce! */
@@ -592,6 +665,7 @@ class CityGLRenderer(
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, v.x, groundY + 0.09f, v.z)
             Matrix.scaleM(modelMatrix, 0, 5.2f, 1f, 5.2f)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.shadowTex)
             drawMesh(
                 shadowMesh,
                 if (flashRed) 1.0f else 0.14f,
@@ -599,6 +673,7 @@ class CityGLRenderer(
                 if (flashRed) 0.22f else 1.0f,
                 2.2f
             )
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.whiteTex)
             GLES20.glUniform1f(uAlphaHandle, 1f)
         }
 
@@ -610,16 +685,19 @@ class CityGLRenderer(
 
         val pair = vehicleMeshes[v.kind] ?: vehicleMeshes.getValue(VehicleKind.SPORTS)
 
-        // 1. Metallic clear-coat painted chassis (high specular + Fresnel rim reflection!)
-        setMaterial(textures.whiteTex, specPower = 64f, specStrength = 0.78f, fresnel = 0.36f)
-        drawMesh(pair.body, v.r, v.g, v.b)
+        // 1. Metallic automotive clear-coat chassis (slightly desaturated real lacquer + strong Fresnel sky reflection!)
+        val prL = (v.r * 0.86f + 0.04f).coerceIn(0.05f, 0.96f)
+        val pgL = (v.g * 0.86f + 0.04f).coerceIn(0.05f, 0.96f)
+        val pbL = (v.b * 0.86f + 0.04f).coerceIn(0.05f, 0.96f)
+        setMaterial(textures.whiteTex, specPower = 72f, specStrength = 0.88f, fresnel = 0.48f)
+        drawMesh(pair.body, prL, pgL, pbL)
 
         // 2. Matte carbon/rubber/chrome trim, grille, mirrors, wing, wheel wells, exhausts
-        setMaterial(textures.whiteTex, specPower = 26f, specStrength = 0.28f, fresnel = 0.08f)
+        setMaterial(textures.whiteTex, specPower = 26f, specStrength = 0.30f, fresnel = 0.12f)
         drawMesh(pair.trim, 1f, 1f, 1f)
 
         // 3. Tinted glossy sky-reflective automotive glass!
-        setMaterial(textures.whiteTex, specPower = 96f, specStrength = 0.95f, fresnel = 0.55f)
+        setMaterial(textures.whiteTex, specPower = 110f, specStrength = 1.0f, fresnel = 0.72f)
         drawMesh(pair.glass, 1f, 1f, 1f)
 
         // Glowing headlights, LED brake bar & flashing patrol lightbar
@@ -630,18 +708,40 @@ class CityGLRenderer(
         val tailEm = if (v.driftFactor > 0.15f) 2.8f else 1.4f
 
         if (v.kind.isHeli) {
-            // Dynamic Police Pursuit Chopper Searchlight Spotlight Pool on the street below!
+            // Dynamic Police Pursuit Chopper Searchlight Beam Shaft + Street Spotlight Pool!
             if (v.kind == VehicleKind.CHOPPER_POLICE && v.role == VehicleRole.AIR_PATROL) {
-                GLES20.glUniform1f(uAlphaHandle, if (tod == TimeOfDay.NIGHT) 0.40f else 0.18f)
-                Matrix.setIdentityM(modelMatrix, 0)
                 val gx = sim.player.x
                 val gz = sim.player.z
-                Matrix.translateM(modelMatrix, 0, gx, CityConfig.STRIPE_Y + 0.12f, gz)
-                Matrix.scaleM(modelMatrix, 0, 7.2f, 1f, 7.2f)
+                val gy = sim.world.getGroundHeightAt(gx, gz, sim.player.y)
+                GLES20.glUniform1f(uAlphaHandle, if (tod == TimeOfDay.NIGHT) 0.42f else 0.20f)
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, gx, gy + 0.12f, gz)
+                Matrix.scaleM(modelMatrix, 0, 7.6f, 1f, 7.6f)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.shadowTex)
                 drawMesh(shadowMesh, 1.0f, 0.96f, 0.78f, 2.5f)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.whiteTex)
+
+                // Translucent angled volumetric-style spotlight beam from chopper chin down to target
+                val midX = (v.x + gx) * 0.5f
+                val midY = (v.y + 0.8f + gy) * 0.5f
+                val midZ = (v.z + gz) * 0.5f
+                val dx = gx - v.x
+                val dy = (gy - (v.y + 0.8f))
+                val dz = gz - v.z
+                val dist = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(1f)
+                val horiz = hypot(dx, dz)
+                val yawB = Math.toDegrees(kotlin.math.atan2(dx.toDouble(), dz.toDouble())).toFloat()
+                val tiltB = Math.toDegrees(kotlin.math.atan2(horiz.toDouble(), (-dy).toDouble())).toFloat()
+                GLES20.glUniform1f(uAlphaHandle, if (tod == TimeOfDay.NIGHT) 0.14f else 0.06f)
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, midX, midY, midZ)
+                Matrix.rotateM(modelMatrix, 0, yawB, 0f, 1f, 0f)
+                Matrix.rotateM(modelMatrix, 0, -tiltB, 1f, 0f, 0f)
+                Matrix.scaleM(modelMatrix, 0, 1.9f, dist, 1.9f)
+                drawMesh(boxMesh, 1.0f, 0.97f, 0.82f, 2.6f)
                 GLES20.glUniform1f(uAlphaHandle, 1f)
             }
-            // Restore helicopter body transform for spinning rotors & nav beacons
+            // Restore helicopter body transform for spinning rotors, blur disc & nav beacons
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, v.x, v.y, v.z)
             Matrix.rotateM(modelMatrix, 0, Math.toDegrees(v.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
@@ -649,33 +749,71 @@ class CityGLRenderer(
             Matrix.rotateM(modelMatrix, 0, Math.toDegrees(v.rollTilt.toDouble()).toFloat(), 0f, 0f, 1f)
 
             val rotorDeg = Math.toDegrees(v.rotorAngle.toDouble()).toFloat()
-            // Spinning Main Rotor Blades (dual crossed blades + hub!)
+            // Spinning Main Rotor Blades (dual crossed blades + painted caution tips!)
             System.arraycopy(modelMatrix, 0, childMatrix, 0, 16)
-            Matrix.translateM(childMatrix, 0, 0f, 3.08f, 0.12f)
+            Matrix.translateM(childMatrix, 0, 0f, 3.12f, 0.12f)
             Matrix.rotateM(childMatrix, 0, rotorDeg, 0f, 1f, 0f)
             System.arraycopy(childMatrix, 0, subMatrix, 0, 16)
-            Matrix.scaleM(subMatrix, 0, 8.6f, 0.06f, 0.34f)
+            Matrix.scaleM(subMatrix, 0, 8.8f, 0.06f, 0.34f)
             drawMatrixMesh(subMatrix, boxMesh, 0.12f, 0.14f, 0.16f, 0f)
             System.arraycopy(childMatrix, 0, subMatrix, 0, 16)
-            Matrix.scaleM(subMatrix, 0, 0.34f, 0.06f, 8.6f)
+            Matrix.scaleM(subMatrix, 0, 0.34f, 0.06f, 8.8f)
             drawMatrixMesh(subMatrix, boxMesh, 0.12f, 0.14f, 0.16f, 0f)
+            // High-visibility rotor blade tips
+            for (tOff in floatArrayOf(-4.2f, 4.2f)) {
+                System.arraycopy(childMatrix, 0, subMatrix, 0, 16)
+                Matrix.translateM(subMatrix, 0, tOff, 0.01f, 0f)
+                Matrix.scaleM(subMatrix, 0, 0.65f, 0.07f, 0.35f)
+                drawMatrixMesh(subMatrix, boxMesh, 0.96f, 0.84f, 0.18f, 0.15f)
+                System.arraycopy(childMatrix, 0, subMatrix, 0, 16)
+                Matrix.translateM(subMatrix, 0, 0f, 0.01f, tOff)
+                Matrix.scaleM(subMatrix, 0, 0.35f, 0.07f, 0.65f)
+                drawMatrixMesh(subMatrix, boxMesh, 0.96f, 0.84f, 0.18f, 0.15f)
+            }
+
+            // Realistic translucent spinning Rotor Motion-Blur Disc at higher RPM!
+            val spinNorm = ((v.rotorSpin - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            if (spinNorm > 0.05f) {
+                GLES20.glUniform1f(uAlphaHandle, spinNorm * 0.24f)
+                System.arraycopy(modelMatrix, 0, childMatrix, 0, 16)
+                Matrix.translateM(childMatrix, 0, 0f, 3.10f, 0.12f)
+                Matrix.scaleM(childMatrix, 0, 4.6f, 1f, 4.6f)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.shadowTex)
+                drawMatrixMesh(childMatrix, shadowMesh, 0.16f, 0.18f, 0.22f, 0f)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.whiteTex)
+                GLES20.glUniform1f(uAlphaHandle, spinNorm * 0.36f)
+                System.arraycopy(modelMatrix, 0, childMatrix, 0, 16)
+                Matrix.translateM(childMatrix, 0, 0f, 3.11f, 0.12f)
+                Matrix.scaleM(childMatrix, 0, 4.5f, 1f, 4.5f)
+                drawMatrixMesh(childMatrix, ringMesh, 0.90f, 0.86f, 0.64f, 0.4f)
+                GLES20.glUniform1f(uAlphaHandle, 1f)
+            }
 
             // Spinning Tail Rotor on vertical fin
             System.arraycopy(modelMatrix, 0, childMatrix, 0, 16)
-            Matrix.translateM(childMatrix, 0, 0.20f, 2.38f, -4.95f)
-            Matrix.rotateM(childMatrix, 0, rotorDeg * 2.2f, 1f, 0f, 0f)
-            Matrix.scaleM(childMatrix, 0, 0.06f, 1.85f, 0.18f)
+            Matrix.translateM(childMatrix, 0, 0.22f, 2.38f, -4.95f)
+            Matrix.rotateM(childMatrix, 0, rotorDeg * 2.4f, 1f, 0f, 0f)
+            Matrix.scaleM(childMatrix, 0, 0.06f, 1.88f, 0.18f)
             drawMatrixMesh(childMatrix, boxMesh, 0.16f, 0.18f, 0.22f, 0f)
 
-            // Nose searchlight emitter & wing nav strobes
-            drawChildBox(0f, 1.05f, 2.75f, 0.42f, 0.26f, 0.20f, 1f, 0.96f, 0.80f, headlightEm)
+            // Nose searchlight emitter + Red port / Green starboard aviation nav lights + tail strobe
+            drawChildBox(0f, 1.05f, 2.78f, 0.44f, 0.26f, 0.20f, 1f, 0.96f, 0.80f, headlightEm)
             val strobe = ((sim.worldTime * 5f).toInt() % 2 == 0)
-            drawChildBox(0f, 3.10f, -4.95f, 0.24f, 0.24f, 0.24f, 1f, 0.12f, 0.20f, if (strobe) 3.0f else 0.4f)
+            drawChildBox(0f, 3.12f, -4.95f, 0.24f, 0.24f, 0.24f, 1f, 0.12f, 0.20f, if (strobe) 3.0f else 0.4f)
+            drawChildBox(-1.12f, 1.38f, 0.35f, 0.16f, 0.16f, 0.20f, 1f, 0.14f, 0.18f, 2.0f) // port red
+            drawChildBox(1.12f, 1.38f, 0.35f, 0.16f, 0.16f, 0.20f, 0.16f, 1f, 0.36f, 2.0f) // starboard green
+            if (v.id == sim.player.inVehicleId) {
+                // Seated smooth pilot silhouette inside cockpit
+                drawChildCapsule(-0.32f, 1.72f, 1.15f, 0.34f, 0.52f, 0.28f, 0.18f, 0.22f, 0.28f)
+                drawChildSphere(-0.32f, 2.04f, 1.15f, 0.24f, 0.27f, 0.24f, 0.86f, 0.70f, 0.56f)
+            }
         } else if (v.kind == VehicleKind.TANK) {
-            // Rotating Armored Turret & Long Explosive Plasma Cannon Barrel!
-            drawChildBox(0f, 1.86f, -0.15f, 2.15f, 0.88f, 2.55f, v.r * 0.92f, v.g * 0.92f, v.b * 0.92f)
-            drawChildBox(0f, 1.88f, 2.55f, 0.34f, 0.34f, 3.65f, 0.18f, 0.20f, 0.18f)
-            drawChildBox(0f, 1.88f, 4.35f, 0.44f, 0.44f, 0.45f, 1.0f, 0.42f, 0.12f, 1.4f)
+            // Smooth Rounded Armored Turret, Commander Cupola & Cylindrical Cannon Barrel!
+            drawChildSphere(0f, 1.86f, -0.15f, 2.35f, 0.96f, 2.75f, v.r * 0.86f, v.g * 0.86f, v.b * 0.86f)
+            drawChildSphere(-0.55f, 2.32f, -0.45f, 0.62f, 0.24f, 0.62f, 0.24f, 0.28f, 0.22f)
+            drawChildCylinderZ(0f, 1.88f, 2.55f, 0.34f, 0.34f, 3.85f, 0.20f, 0.22f, 0.19f)
+            drawChildCylinderZ(0f, 1.88f, 4.42f, 0.48f, 0.48f, 0.46f, 0.16f, 0.18f, 0.16f)
+            drawChildCylinderZ(0f, 1.88f, 4.65f, 0.28f, 0.28f, 0.12f, 1.0f, 0.46f, 0.14f, 1.2f)
             // Twin armored headlights
             drawChildBox(-0.88f, 1.10f, 2.98f, 0.32f, 0.18f, 0.10f, 1f, 0.95f, 0.72f, headlightEm)
             drawChildBox(0.88f, 1.10f, 2.98f, 0.32f, 0.18f, 0.10f, 1f, 0.95f, 0.72f, headlightEm)
@@ -759,34 +897,38 @@ class CityGLRenderer(
         }
         if (leanDeg != 0f) Matrix.rotateM(modelMatrix, 0, leanDeg, 1f, 0f, 0f)
 
-        // Torso (broad shoulders, tapered waist jacket) + dark belt
-        drawChildBox(0f, 1.16f, 0f, 0.50f, 0.44f, 0.27f, shirtR, shirtG, shirtB)
-        drawChildBox(0f, 0.89f, 0f, 0.42f, 0.16f, 0.24f, shirtR * 0.9f, shirtG * 0.9f, shirtB * 0.9f)
-        drawChildBox(0f, 0.79f, 0f, 0.44f, 0.06f, 0.25f, 0.14f, 0.12f, 0.10f) // belt
+        // Smooth Rounded Athletic Torso (chest + slim waist + deltoid shoulders + leather belt — ZERO boxy cubes!)
+        drawChildCapsule(0f, 1.14f, 0f, 0.46f, 0.54f, 0.28f, shirtR * 0.90f, shirtG * 0.90f, shirtB * 0.90f)
+        drawChildSphere(0f, 1.32f, 0f, 0.48f, 0.28f, 0.29f, shirtR, shirtG, shirtB) // rounded chest/collar
+        drawChildSphere(-0.26f, 1.33f, 0f, 0.20f, 0.19f, 0.20f, shirtR, shirtG, shirtB) // deltoid L
+        drawChildSphere(0.26f, 1.33f, 0f, 0.20f, 0.19f, 0.20f, shirtR, shirtG, shirtB) // deltoid R
+        drawChildCapsule(0f, 0.86f, 0f, 0.38f, 0.22f, 0.24f, pantsR * 0.95f, pantsG * 0.95f, pantsB * 0.95f) // hips/pelvis
+        drawChildSphere(0f, 0.82f, 0f, 0.40f, 0.08f, 0.25f, 0.12f, 0.10f, 0.09f) // belt
 
-        // Backpack variation (player & ~30% of pedestrians!)
+        // Rounded backpack variation (player & ~30% of pedestrians!)
         if (id == 999 || id % 3 == 0) {
-            drawChildBox(0f, 1.12f, -0.18f, 0.36f, 0.42f, 0.16f, 0.16f, 0.18f, 0.22f)
+            drawChildSphere(0f, 1.15f, -0.19f, 0.34f, 0.42f, 0.18f, 0.16f, 0.18f, 0.22f)
         }
 
-        // Neck + sculpted head + hairstyle/hat + sleek dark sunglasses
-        drawChildBox(0f, 1.44f, 0f, 0.16f, 0.14f, 0.16f, skinR * 0.94f, skinG * 0.94f, skinB * 0.94f)
-        drawChildBox(0f, 1.65f, 0f, 0.33f, 0.36f, 0.34f, skinR, skinG, skinB)
-        drawChildBox(0f, 1.82f, -0.02f, 0.36f, 0.13f, 0.37f, hairR, hairG, hairB)
+        // Smooth cylindrical neck + oval sculpted head + ears + hair dome/cap + curved sunglasses!
+        drawChildCapsule(0f, 1.44f, 0f, 0.14f, 0.18f, 0.14f, skinR * 0.92f, skinG * 0.92f, skinB * 0.92f)
+        drawChildSphere(0f, 1.66f, 0f, 0.29f, 0.35f, 0.31f, skinR, skinG, skinB) // rounded skull/jaw
+        drawChildSphere(-0.145f, 1.66f, 0f, 0.055f, 0.09f, 0.06f, skinR * 0.90f, skinG * 0.90f, skinB * 0.90f)
+        drawChildSphere(0.145f, 1.66f, 0f, 0.055f, 0.09f, 0.06f, skinR * 0.90f, skinG * 0.90f, skinB * 0.90f)
+        drawChildSphere(0f, 1.64f, 0.155f, 0.045f, 0.065f, 0.055f, skinR * 0.92f, skinG * 0.92f, skinB * 0.92f) // nose
+        drawChildSphere(0f, 1.76f, -0.02f, 0.31f, 0.21f, 0.32f, hairR, hairG, hairB) // sculpted rounded hair dome
         if (id % 4 == 0) {
-            // Baseball cap visor!
-            drawChildBox(0f, 1.79f, 0.20f, 0.34f, 0.05f, 0.18f, shirtR, shirtG, shirtB)
+            drawChildSphere(0f, 1.77f, 0.16f, 0.28f, 0.045f, 0.20f, shirtR * 0.85f, shirtG * 0.85f, shirtB * 0.85f) // curved cap visor
         }
-        // Dark sunglasses / eye visor
-        drawChildBox(0f, 1.67f, 0.17f, 0.26f, 0.08f, 0.04f, 0.07f, 0.09f, 0.12f)
+        drawChildSphere(0f, 1.68f, 0.138f, 0.24f, 0.07f, 0.07f, 0.06f, 0.08f, 0.11f) // wrap sunglasses
 
-        // Articulated 2-segment Legs (thigh + bent shin + distinct sneaker shoe!)
-        drawLeg(-0.13f, 0.76f, swing, kneeFlexL, pantsR, pantsG, pantsB, id)
-        drawLeg(0.13f, 0.76f, -swing, kneeFlexR, pantsR, pantsG, pantsB, id)
+        // Smooth Articulated 2-segment Capsule Legs (thigh + knee + shin + rounded athletic sneaker!)
+        drawLeg(-0.115f, 0.78f, swing, kneeFlexL, pantsR, pantsG, pantsB, id)
+        drawLeg(0.115f, 0.78f, -swing, kneeFlexR, pantsR, pantsG, pantsB, id)
 
-        // Articulated 2-segment Arms (upper sleeve + skin forearm/hand)
-        drawArm(-0.34f, 1.34f, -swing * 0.85f, if (moving) -18f else -6f, shirtR, shirtG, shirtB, skinR, skinG, skinB)
-        drawArm(0.34f, 1.34f, swing * 0.85f, if (moving) -18f else -6f, shirtR, shirtG, shirtB, skinR, skinG, skinB)
+        // Smooth Articulated 2-segment Capsule Arms (sleeve + elbow + skin forearm + rounded hand!)
+        drawArm(-0.295f, 1.32f, -swing * 0.85f, if (moving) -18f else -7f, shirtR, shirtG, shirtB, skinR, skinG, skinB)
+        drawArm(0.295f, 1.32f, swing * 0.85f, if (moving) -18f else -7f, shirtR, shirtG, shirtB, skinR, skinG, skinB)
     }
 
     private fun drawLeg(
@@ -796,27 +938,34 @@ class CityGLRenderer(
         System.arraycopy(modelMatrix, 0, childMatrix, 0, 16)
         Matrix.translateM(childMatrix, 0, px, hipY, 0f)
         Matrix.rotateM(childMatrix, 0, hipDeg, 1f, 0f, 0f)
-        // Thigh
+        // Smooth tapered thigh capsule
         System.arraycopy(childMatrix, 0, subMatrix, 0, 16)
-        Matrix.translateM(subMatrix, 0, 0f, -0.19f, 0f)
-        Matrix.scaleM(subMatrix, 0, 0.19f, 0.38f, 0.20f)
-        drawMatrixMesh(subMatrix, boxMesh, pr, pg, pb, 0f)
+        Matrix.translateM(subMatrix, 0, 0f, -0.20f, 0f)
+        Matrix.scaleM(subMatrix, 0, 0.34f, 0.44f, 0.35f)
+        drawMatrixMesh(subMatrix, capsuleMesh, pr, pg, pb, 0f)
 
-        // Knee pivot -> lower shin + sneaker shoe
-        Matrix.translateM(childMatrix, 0, 0f, -0.37f, 0f)
+        // Rounded knee joint pivot -> lower shin capsule + rounded sneaker shoe
+        Matrix.translateM(childMatrix, 0, 0f, -0.38f, 0f)
         Matrix.rotateM(childMatrix, 0, kneeDeg, 1f, 0f, 0f)
         System.arraycopy(childMatrix, 0, subMatrix, 0, 16)
-        Matrix.translateM(subMatrix, 0, 0f, -0.18f, 0f)
-        Matrix.scaleM(subMatrix, 0, 0.16f, 0.36f, 0.17f)
-        drawMatrixMesh(subMatrix, boxMesh, pr * 0.92f, pg * 0.92f, pb * 0.92f, 0f)
+        Matrix.scaleM(subMatrix, 0, 0.16f, 0.15f, 0.16f)
+        drawMatrixMesh(subMatrix, sphereMesh, pr * 0.94f, pg * 0.94f, pb * 0.94f, 0f)
 
-        // Sneaker shoe
-        val sr = if (id % 2 == 0) 0.90f else 0.14f
-        val sg = if (id % 2 == 0) 0.92f else 0.15f
-        val sb = if (id % 2 == 0) 0.96f else 0.18f
-        Matrix.translateM(childMatrix, 0, 0f, -0.35f, 0.06f)
-        Matrix.scaleM(childMatrix, 0, 0.17f, 0.10f, 0.29f)
-        drawMatrixMesh(childMatrix, boxMesh, sr, sg, sb, 0f)
+        System.arraycopy(childMatrix, 0, subMatrix, 0, 16)
+        Matrix.translateM(subMatrix, 0, 0f, -0.19f, 0f)
+        Matrix.scaleM(subMatrix, 0, 0.28f, 0.40f, 0.29f)
+        drawMatrixMesh(subMatrix, capsuleMesh, pr * 0.90f, pg * 0.90f, pb * 0.90f, 0f)
+
+        val sr = if (id % 2 == 0) 0.86f else 0.14f
+        val sg = if (id % 2 == 0) 0.88f else 0.15f
+        val sb = if (id % 2 == 0) 0.92f else 0.18f
+        System.arraycopy(childMatrix, 0, subMatrix, 0, 16)
+        Matrix.translateM(subMatrix, 0, 0f, -0.36f, 0.07f)
+        Matrix.scaleM(subMatrix, 0, 0.16f, 0.11f, 0.28f)
+        drawMatrixMesh(subMatrix, sphereMesh, sr, sg, sb, 0f)
+        Matrix.translateM(childMatrix, 0, 0f, -0.40f, 0.07f)
+        Matrix.scaleM(childMatrix, 0, 0.17f, 0.04f, 0.29f)
+        drawMatrixMesh(childMatrix, sphereMesh, 0.94f, 0.95f, 0.97f, 0f)
     }
 
     private fun drawArm(
@@ -827,18 +976,23 @@ class CityGLRenderer(
         System.arraycopy(modelMatrix, 0, childMatrix, 0, 16)
         Matrix.translateM(childMatrix, 0, px, shoulderY, 0f)
         Matrix.rotateM(childMatrix, 0, swingDeg, 1f, 0f, 0f)
-        // Upper arm sleeve
+        // Smooth upper sleeve capsule
         System.arraycopy(childMatrix, 0, subMatrix, 0, 16)
         Matrix.translateM(subMatrix, 0, 0f, -0.15f, 0f)
-        Matrix.scaleM(subMatrix, 0, 0.15f, 0.30f, 0.15f)
-        drawMatrixMesh(subMatrix, boxMesh, shirtR, shirtG, shirtB, 0f)
+        Matrix.scaleM(subMatrix, 0, 0.24f, 0.34f, 0.24f)
+        drawMatrixMesh(subMatrix, capsuleMesh, shirtR, shirtG, shirtB, 0f)
 
-        // Forearm & hand
+        // Elbow bend -> skin forearm capsule + rounded hand sphere
         Matrix.translateM(childMatrix, 0, 0f, -0.29f, 0f)
         Matrix.rotateM(childMatrix, 0, elbowDeg, 1f, 0f, 0f)
-        Matrix.translateM(childMatrix, 0, 0f, -0.14f, 0f)
-        Matrix.scaleM(childMatrix, 0, 0.12f, 0.28f, 0.12f)
-        drawMatrixMesh(childMatrix, boxMesh, skinR, skinG, skinB, 0f)
+        System.arraycopy(childMatrix, 0, subMatrix, 0, 16)
+        Matrix.translateM(subMatrix, 0, 0f, -0.13f, 0f)
+        Matrix.scaleM(subMatrix, 0, 0.20f, 0.28f, 0.20f)
+        drawMatrixMesh(subMatrix, capsuleMesh, skinR, skinG, skinB, 0f)
+
+        Matrix.translateM(childMatrix, 0, 0f, -0.26f, 0f)
+        Matrix.scaleM(childMatrix, 0, 0.11f, 0.11f, 0.11f)
+        drawMatrixMesh(childMatrix, sphereMesh, skinR * 0.96f, skinG * 0.96f, skinB * 0.96f, 0f)
     }
 
     private fun drawChildBox(
@@ -851,6 +1005,42 @@ class CityGLRenderer(
         Matrix.translateM(childMatrix, 0, ox, oy, oz)
         Matrix.scaleM(childMatrix, 0, sx, sy, sz)
         drawMatrixMesh(childMatrix, boxMesh, r, g, b, emissive)
+    }
+
+    private fun drawChildSphere(
+        ox: Float, oy: Float, oz: Float,
+        sx: Float, sy: Float, sz: Float,
+        r: Float, g: Float, b: Float,
+        emissive: Float = 0f
+    ) {
+        System.arraycopy(modelMatrix, 0, childMatrix, 0, 16)
+        Matrix.translateM(childMatrix, 0, ox, oy, oz)
+        Matrix.scaleM(childMatrix, 0, sx, sy, sz)
+        drawMatrixMesh(childMatrix, sphereMesh, r, g, b, emissive)
+    }
+
+    private fun drawChildCapsule(
+        ox: Float, oy: Float, oz: Float,
+        sx: Float, sy: Float, sz: Float,
+        r: Float, g: Float, b: Float,
+        emissive: Float = 0f
+    ) {
+        System.arraycopy(modelMatrix, 0, childMatrix, 0, 16)
+        Matrix.translateM(childMatrix, 0, ox, oy, oz)
+        Matrix.scaleM(childMatrix, 0, sx, sy, sz)
+        drawMatrixMesh(childMatrix, capsuleMesh, r, g, b, emissive)
+    }
+
+    private fun drawChildCylinderZ(
+        ox: Float, oy: Float, oz: Float,
+        sx: Float, sy: Float, sz: Float,
+        r: Float, g: Float, b: Float,
+        emissive: Float = 0f
+    ) {
+        System.arraycopy(modelMatrix, 0, childMatrix, 0, 16)
+        Matrix.translateM(childMatrix, 0, ox, oy, oz)
+        Matrix.scaleM(childMatrix, 0, sx, sy, sz)
+        drawMatrixMesh(childMatrix, cylinderZMesh, r, g, b, emissive)
     }
 
     private fun drawWheelAt(ox: Float, oy: Float, oz: Float, spin: Float, steerDeg: Float) {
@@ -935,6 +1125,11 @@ class CityGLRenderer(
         GLES20.glAttachShader(prog, vs)
         GLES20.glAttachShader(prog, fs)
         GLES20.glLinkProgram(prog)
+        val linkStatus = IntArray(1)
+        GLES20.glGetProgramiv(prog, GLES20.GL_LINK_STATUS, linkStatus, 0)
+        if (linkStatus[0] == 0) {
+            Log.e("CityGLRenderer", "Program link failed: ${GLES20.glGetProgramInfoLog(prog)}")
+        }
         return prog
     }
 
@@ -942,6 +1137,11 @@ class CityGLRenderer(
         val shader = GLES20.glCreateShader(type)
         GLES20.glShaderSource(shader, code)
         GLES20.glCompileShader(shader)
+        val compileStatus = IntArray(1)
+        GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, compileStatus, 0)
+        if (compileStatus[0] == 0) {
+            Log.e("CityGLRenderer", "Shader compile failed ($type): ${GLES20.glGetShaderInfoLog(shader)}")
+        }
         return shader
     }
 
@@ -968,12 +1168,21 @@ class CityGLRenderer(
             varying vec3 vDir;
             varying float vHeight;
             void main() {
-                float grad = pow(clamp(vHeight * 1.15, 0.001, 1.0), 0.72);
+                vec3 d = normalize(vDir);
+                float grad = pow(clamp(vHeight * 1.18, 0.001, 1.0), 0.78);
                 vec3 sky = mix(uHorizon, uZenith, grad);
-                float sunDot = max(dot(normalize(vDir), normalize(uSunDir)), 0.0001);
-                // Soft atmospheric Mie scattering halo + crisp bright sun/moon disc!
-                float halo = pow(sunDot, 10.0) * 0.42;
-                float disc = smoothstep(0.992, 0.9985, sunDot) * 1.35;
+                float sunDot = max(dot(d, normalize(uSunDir)), 0.0001);
+                // Soft layered procedural clouds illuminated by sun/horizon!
+                float cElev = smoothstep(0.06, 0.28, d.y) * (1.0 - smoothstep(0.35, 0.95, d.y));
+                vec2 cp = d.xz / (abs(d.y) + 0.18);
+                float cn = sin(cp.x * 2.1 + sin(cp.y * 1.6)) * cos(cp.y * 1.9 - cos(cp.x * 1.3));
+                float cn2 = sin(cp.x * 4.4 - cp.y * 3.1) * 0.45;
+                float cloudMask = smoothstep(0.18, 0.72, (cn + cn2) * 0.65 + 0.25) * cElev;
+                vec3 cloudCol = mix(uHorizon * 1.08, uSunGlow * 1.15, pow(sunDot, 3.0) * 0.75 + 0.15);
+                sky = mix(sky, cloudCol, cloudMask * 0.46);
+                // Atmospheric Mie scattering halo + crisp bright sun/moon disc
+                float halo = pow(sunDot, 10.0) * 0.44;
+                float disc = smoothstep(0.993, 0.9985, sunDot) * 1.45;
                 sky += uSunGlow * (halo + disc);
                 gl_FragColor = vec4(clamp(sky, 0.0, 1.0), 1.0);
             }
@@ -1041,32 +1250,42 @@ class CityGLRenderer(
 
                 vec3 albedo = tex.rgb * vColor * uColorTint;
 
-                // Diffuse + Hemisphere ambient lighting
+                // Diffuse + Hemisphere ambient lighting with warm-key / cool-fill separation
                 float ndl = max(dot(n, sunD), 0.0);
                 float hemi = n.y * 0.5 + 0.5;
                 vec3 ambient = mix(uGroundColor, uSkyColor, hemi);
-                vec3 lit = albedo * (ambient * 0.90 + uSunColor * ndl * 0.96);
+                vec3 lit = albedo * (ambient * 0.78 + uSunColor * ndl * 1.18);
 
-                // Blinn-Phong specular sheen (wet car paint, glass skyscrapers, sparkling ocean!)
+                // Subtle world-space dampness / micro-variation so surfaces never look flat plastic!
+                float patchNoise = sin(vWorldPos.x * 0.14) * cos(vWorldPos.z * 0.14) * 0.5 + 0.5;
+                float wetBoost = mix(0.88, 1.28, patchNoise);
+
+                // Blinn-Phong specular sheen (curved automotive clear-coat, wet tarmac, skyscrapers, ocean!)
                 vec3 halfV = normalize(sunD + viewDir);
-                float spec = pow(max(dot(n, halfV), 0.0001), uSpecPower) * uSpecStrength * (0.25 + ndl * 0.75);
+                float spec = pow(max(dot(n, halfV), 0.0001), uSpecPower) * uSpecStrength * wetBoost * (0.28 + ndl * 0.72);
                 lit += uSunColor * spec;
 
-                // Sky-tinted Fresnel rim reflections for realistic curved metallic silhouettes
-                float fres = pow(max(1.0 - max(dot(n, viewDir), 0.0), 0.0001), 3.0) * uFresnelStrength;
-                lit += uSkyColor * fres * 0.65;
+                // Procedural Sky-Horizon Environment Reflection (IBL-style fake cubemap on curved metal & glass!)
+                vec3 refl = reflect(-viewDir, n);
+                float rUp = clamp(refl.y * 0.5 + 0.5, 0.0, 1.0);
+                vec3 envCol = mix(uGroundColor * 0.65, mix(uFogColor * 1.15, uSkyColor * 1.25, smoothstep(0.45, 0.95, rUp)), smoothstep(0.35, 0.55, rUp));
+                float fres = pow(max(1.0 - max(dot(n, viewDir), 0.0), 0.0001), 2.8) * uFresnelStrength * wetBoost;
+                lit += envCol * fres * 0.72;
 
-                // Selective emissive glow for neon bands, headlights, sirens & skyscraper lit office panes!
+                // Selective emissive glow for neon bands, headlights, sirens & lit skyscraper office panes
                 float winGlowMask = smoothstep(0.55, 0.90, (tex.r + tex.g) * 0.5) * uUseTexAlphaGlow;
-                float em = max(vEmissive, winGlowMask * 0.92);
+                float em = max(vEmissive, winGlowMask * 0.96);
                 vec3 glow = albedo * (em * uEmissiveBoost);
-                vec3 finalRgb = lit + glow;
+                vec3 hdr = lit + glow;
 
-                // Atmospheric distance scattering haze
+                // ACES Filmic Tone Mapping (kills harsh flat toy/Roblox saturation, adds gritty Payback 2 contrast!)
+                vec3 mapped = (hdr * (2.51 * hdr + 0.03)) / (hdr * (2.43 * hdr + 0.59) + 0.14);
+
+                // Atmospheric distance scattering aerial perspective
                 float fogFactor = clamp((vDepth - uFogRange.x) / (uFogRange.y - uFogRange.x), 0.0, 1.0);
-                finalRgb = mix(finalRgb, uFogColor, fogFactor * 0.90);
+                mapped = mix(mapped, uFogColor, fogFactor * 0.88);
 
-                gl_FragColor = vec4(clamp(finalRgb, 0.0, 1.0), uAlpha);
+                gl_FragColor = vec4(clamp(mapped, 0.0, 1.0), uAlpha);
             }
         """
     }

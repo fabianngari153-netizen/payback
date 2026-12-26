@@ -61,6 +61,7 @@ private fun MetroChaosApp(viewModel: GameViewModel) {
     val glView = remember {
         GLSurfaceView(context).apply {
             setEGLContextClientVersion(2)
+            setEGLConfigChooser(8, 8, 8, 0, 16, 0)
             preserveEGLContextOnPause = true
             setRenderer(
                 CityGLRenderer(
@@ -77,18 +78,25 @@ private fun MetroChaosApp(viewModel: GameViewModel) {
     DisposableEffect(lifecycleOwner, glView) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> glView.onResume()
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.onAppForegrounded()
+                    glView.onResume()
+                }
                 Lifecycle.Event.ON_PAUSE -> {
-                    if (viewModel.uiState.value.screenState == ScreenState.PLAYING) {
-                        viewModel.pauseGame()
-                    }
+                    viewModel.onAppBackgrounded()
                     glView.onPause()
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    viewModel.onAppBackgrounded()
                 }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            viewModel.onAppBackgrounded()
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     // Smooth hardware Back button support

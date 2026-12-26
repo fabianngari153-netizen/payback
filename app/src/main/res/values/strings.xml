@@ -19,6 +19,8 @@
     <string name="mode_swag_desc">Grab vault bags &amp; race them to base</string>
     <string name="mode_brawl">KNOCKOUT</string>
     <string name="mode_brawl_desc">Pulse &amp; ram rivals to hit 10 takedowns</string>
+    <string name="mode_conquest">TURF WARS</string>
+    <string name="mode_conquest_desc">Capture zones A, B &amp; C before time runs out</string>
     <string name="time_sunset">SUNSET</string>
     <string name="time_day">DAY</string>
     <string name="time_night">NIGHT</string>

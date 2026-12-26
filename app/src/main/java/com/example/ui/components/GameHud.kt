@@ -117,8 +117,8 @@ fun GameHud(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Mode countdown timer (Blitz, Kingpin, Swag, Brawl)
-                if (hud.mode == GameMode.BLITZ || hud.mode == GameMode.KINGPIN || hud.mode == GameMode.SWAG || hud.mode == GameMode.BRAWL) {
+                // Mode countdown timer (Blitz, Kingpin, Swag, Brawl, Conquest)
+                if (hud.mode == GameMode.BLITZ || hud.mode == GameMode.KINGPIN || hud.mode == GameMode.SWAG || hud.mode == GameMode.BRAWL || hud.mode == GameMode.CONQUEST) {
                     val sec = hud.modeTimerSeconds.toInt().coerceAtLeast(0)
                     Surface(
                         color = HudGlassStrong,
@@ -235,7 +235,7 @@ fun GameHud(
 
         // 3. TOP-CENTER: Transient Stunt / Event Toast Banner
         AnimatedVisibility(
-            visible = hud.eventBanner != null,
+            visible = hud.eventBanner != null && hud.arrestProgress <= 0.02f,
             enter = scaleIn() + fadeIn(),
             exit = scaleOut() + fadeOut(),
             modifier = Modifier
@@ -254,6 +254,65 @@ fun GameHud(
                         color = Color(hud.eventBannerColor),
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
                     )
+                }
+            }
+        }
+
+        // 3b. TOP-CENTER: Police Arrest / BUSTED! Progress Indicator
+        AnimatedVisibility(
+            visible = hud.arrestProgress > 0.02f,
+            enter = scaleIn() + fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 14.dp)
+        ) {
+            val flashRed = ((System.currentTimeMillis() / 160L) % 2L == 0L)
+            val alertColor = if (flashRed) SirenRed else SirenBlue
+            Surface(
+                color = HudGlassStrong,
+                shape = RoundedCornerShape(14.dp),
+                border = androidx.compose.foundation.BorderStroke(2.dp, alertColor)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(220.dp)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = "Police arresting warning",
+                            tint = alertColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (hud.arrestProgress > 0.65f) "HOLD STILL! BUSTED!" else "POLICE ARRESTING...",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                            color = alertColor,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(ObsidianBg)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(hud.arrestProgress.coerceIn(0f, 1f))
+                                .clip(RoundedCornerShape(50))
+                                .background(alertColor)
+                        )
+                    }
                 }
             }
         }

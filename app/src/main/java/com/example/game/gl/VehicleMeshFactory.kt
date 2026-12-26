@@ -20,12 +20,14 @@ class VehicleMeshPair(
 object VehicleMeshFactory {
 
     fun buildWheel(): GpuMesh {
-        val m = MeshAccumulator(4800)
-        val seg = 16
+        val m = MeshAccumulator(6400)
+        val seg = 20
         val step = (2.0 * PI / seg).toFloat()
         val rOuter = 0.43f
-        val rRim = 0.28f
-        val w = 0.26f
+        val rShoulder = 0.39f
+        val rRim = 0.29f
+        val rLip = 0.26f
+        val w = 0.27f
 
         for (i in 0 until seg) {
             val a0 = i * step
@@ -35,48 +37,86 @@ object VehicleMeshFactory {
             val ny = (s0 + s1) * 0.5f
             val nz = (c0 + c1) * 0.5f
 
-            // Tire tread (dark rubber)
+            // Tire tread (dark rubber with subtle groove alternating tint)
+            val treadC = if (i % 2 == 0) 0.10f else 0.13f
             m.addQuad(
-                -w, s0 * rOuter, c0 * rOuter,
-                w, s0 * rOuter, c0 * rOuter,
-                w, s1 * rOuter, c1 * rOuter,
-                -w, s1 * rOuter, c1 * rOuter,
-                0f, ny, nz, 0.11f, 0.12f, 0.14f, 0f
+                -w * 0.92f, s0 * rOuter, c0 * rOuter,
+                w * 0.92f, s0 * rOuter, c0 * rOuter,
+                w * 0.92f, s1 * rOuter, c1 * rOuter,
+                -w * 0.92f, s1 * rOuter, c1 * rOuter,
+                0f, ny, nz, treadC, treadC + 0.01f, treadC + 0.02f, 0f
+            )
+            // Rounded tire shoulders
+            m.addQuad(
+                w * 0.92f, s0 * rOuter, c0 * rOuter,
+                w, s0 * rShoulder, c0 * rShoulder,
+                w, s1 * rShoulder, c1 * rShoulder,
+                w * 0.92f, s1 * rOuter, c1 * rOuter,
+                0.7f, ny * 0.7f, nz * 0.7f, 0.12f, 0.13f, 0.15f, 0f
+            )
+            m.addQuad(
+                -w, s0 * rShoulder, c0 * rShoulder,
+                -w * 0.92f, s0 * rOuter, c0 * rOuter,
+                -w * 0.92f, s1 * rOuter, c1 * rOuter,
+                -w, s1 * rShoulder, c1 * rShoulder,
+                -0.7f, ny * 0.7f, nz * 0.7f, 0.12f, 0.13f, 0.15f, 0f
             )
             // Outer & inner rubber sidewall rings
             m.addQuad(
                 w, s0 * rRim, c0 * rRim,
-                w, s0 * rOuter, c0 * rOuter,
-                w, s1 * rOuter, c1 * rOuter,
+                w, s0 * rShoulder, c0 * rShoulder,
+                w, s1 * rShoulder, c1 * rShoulder,
                 w, s1 * rRim, c1 * rRim,
-                1f, 0f, 0f, 0.15f, 0.16f, 0.18f, 0f
+                1f, 0f, 0f, 0.14f, 0.15f, 0.17f, 0f
             )
             m.addQuad(
-                -w, s0 * rOuter, c0 * rOuter,
+                -w, s0 * rShoulder, c0 * rShoulder,
                 -w, s0 * rRim, c0 * rRim,
                 -w, s1 * rRim, c1 * rRim,
-                -w, s1 * rOuter, c1 * rOuter,
-                -1f, 0f, 0f, 0.15f, 0.16f, 0.18f, 0f
+                -w, s1 * rShoulder, c1 * rShoulder,
+                -1f, 0f, 0f, 0.14f, 0.15f, 0.17f, 0f
             )
-            // Metallic recessed rim dish (alternating spoke shading for realistic spinning motion!)
-            val spoke = i % 2 == 0
-            val rc = if (spoke) 0.84f else 0.24f
+            // Machined bright alloy outer rim lip
+            m.addQuad(
+                w - 0.01f, s0 * rLip, c0 * rLip,
+                w, s0 * rRim, c0 * rRim,
+                w, s1 * rRim, c1 * rRim,
+                w - 0.01f, s1 * rLip, c1 * rLip,
+                1f, 0f, 0f, 0.86f, 0.88f, 0.92f, 0f
+            )
+            m.addQuad(
+                -w, s0 * rRim, c0 * rRim,
+                -w + 0.01f, s0 * rLip, c0 * rLip,
+                -w + 0.01f, s1 * rLip, c1 * rLip,
+                -w, s1 * rRim, c1 * rRim,
+                -1f, 0f, 0f, 0.86f, 0.88f, 0.92f, 0f
+            )
+            // Concave 5-spoke alloy rim with recessed dark brake disc + red caliper hint!
+            val isSpoke = (i % 4 == 0)
+            val isCaliper = (!isSpoke && (i == 2 || i == 3))
+            val rcR: Float; val rcG: Float; val rcB: Float
+            when {
+                isSpoke -> { rcR = 0.88f; rcG = 0.90f; rcB = 0.95f }
+                isCaliper -> { rcR = 0.78f; rcG = 0.16f; rcB = 0.18f }
+                else -> { rcR = 0.22f; rcG = 0.24f; rcB = 0.28f }
+            }
+            val depthOff = if (isSpoke) 0.015f else 0.055f
             m.addTri(
-                w - 0.03f, 0f, 0f,
-                w - 0.01f, s0 * rRim, c0 * rRim,
-                w - 0.01f, s1 * rRim, c1 * rRim,
-                1f, 0f, 0f, rc, rc * 1.02f, rc * 1.06f, 0f
+                w - 0.045f, 0f, 0f,
+                w - depthOff, s0 * rLip, c0 * rLip,
+                w - depthOff, s1 * rLip, c1 * rLip,
+                1f, 0f, 0f, rcR, rcG, rcB, 0f
             )
             m.addTri(
-                -w + 0.03f, 0f, 0f,
-                -w + 0.01f, s1 * rRim, c1 * rRim,
-                -w + 0.01f, s0 * rRim, c0 * rRim,
-                -1f, 0f, 0f, rc, rc * 1.02f, rc * 1.06f, 0f
+                -w + 0.045f, 0f, 0f,
+                -w + depthOff, s1 * rLip, c1 * rLip,
+                -w + depthOff, s0 * rLip, c0 * rLip,
+                -1f, 0f, 0f, rcR, rcG, rcB, 0f
             )
         }
-        // Center lug cap
-        m.addBox(w - 0.01f, 0f, 0f, 0.06f, 0.12f, 0.12f, 0.72f, 0.75f, 0.80f)
-        m.addBox(-w + 0.01f, 0f, 0f, 0.06f, 0.12f, 0.12f, 0.72f, 0.75f, 0.80f)
+        // Center lug hub cap with brushed chrome finish
+        m.addBox(w - 0.015f, 0f, 0f, 0.05f, 0.11f, 0.11f, 0.76f, 0.79f, 0.84f)
+        m.addBox(-w + 0.015f, 0f, 0f, 0.05f, 0.11f, 0.11f, 0.76f, 0.79f, 0.84f)
         return m.build()
     }
 
@@ -163,10 +203,21 @@ object VehicleMeshFactory {
         // Side-view mirrors
         trim.addBox(-hw * 0.96f, 1.00f, 0.55f, 0.22f, 0.12f, 0.16f, 0.14f, 0.15f, 0.18f)
         trim.addBox(hw * 0.96f, 1.00f, 0.55f, 0.22f, 0.12f, 0.16f, 0.14f, 0.15f, 0.18f)
-        // Rear diffuser & dual chrome exhaust tips
+        // Rear diffuser, fins, license plate & dual chrome exhaust tips
         trim.addBox(0f, 0.32f, -2.38f, hw * 1.65f, 0.18f, 0.18f, 0.10f, 0.11f, 0.13f)
-        trim.addBox(-0.48f, 0.32f, -2.44f, 0.16f, 0.14f, 0.14f, 0.80f, 0.84f, 0.90f)
-        trim.addBox(0.48f, 0.32f, -2.44f, 0.16f, 0.14f, 0.14f, 0.80f, 0.84f, 0.90f)
+        trim.addBox(-0.22f, 0.28f, -2.42f, 0.06f, 0.18f, 0.18f, 0.08f, 0.09f, 0.11f)
+        trim.addBox(0.22f, 0.28f, -2.42f, 0.06f, 0.18f, 0.18f, 0.08f, 0.09f, 0.11f)
+        trim.addBox(0f, 0.56f, -2.41f, 0.58f, 0.16f, 0.04f, 0.94f, 0.92f, 0.86f) // rear plate
+        trim.addBox(0f, 0.36f, 2.40f, 0.52f, 0.14f, 0.04f, 0.94f, 0.92f, 0.86f) // front plate
+        trim.addBox(-0.48f, 0.32f, -2.44f, 0.18f, 0.14f, 0.16f, 0.82f, 0.86f, 0.92f)
+        trim.addBox(0.48f, 0.32f, -2.44f, 0.18f, 0.14f, 0.16f, 0.82f, 0.86f, 0.92f)
+        // Side door seam accent & fuel cap
+        trim.addBox(hw * 1.005f, 0.68f, 0.60f, 0.02f, 0.48f, 0.04f, 0.10f, 0.11f, 0.13f)
+        trim.addBox(-hw * 1.005f, 0.68f, 0.60f, 0.02f, 0.48f, 0.04f, 0.10f, 0.11f, 0.13f)
+        // Dark interior seats, headrests & dashboard visible through glossy glass
+        trim.addBox(0f, 0.96f, 0.58f, 1.38f, 0.16f, 0.42f, 0.10f, 0.11f, 0.13f)
+        trim.addBox(-0.36f, 1.02f, -0.35f, 0.44f, 0.42f, 0.34f, 0.13f, 0.14f, 0.16f)
+        trim.addBox(0.36f, 1.02f, -0.35f, 0.44f, 0.42f, 0.34f, 0.13f, 0.14f, 0.16f)
         // Dark wheel wells so tires sit naturally inside fenders
         addWheelWells(trim, hw, 1.48f, -1.48f)
 
@@ -206,6 +257,11 @@ object VehicleMeshFactory {
         trim.addBox(0f, 0.36f, -2.44f, hw * 2.02f, 0.16f, 0.16f, 0.78f, 0.80f, 0.86f)
         trim.addBox(-hw * 0.94f, 1.08f, 0.45f, 0.22f, 0.13f, 0.16f, 0.16f, 0.17f, 0.20f)
         trim.addBox(hw * 0.94f, 1.08f, 0.45f, 0.22f, 0.13f, 0.16f, 0.16f, 0.17f, 0.20f)
+        // Dual chrome exhaust tips & license plates
+        trim.addBox(-0.56f, 0.36f, -2.48f, 0.18f, 0.14f, 0.16f, 0.82f, 0.85f, 0.90f)
+        trim.addBox(0.56f, 0.36f, -2.48f, 0.18f, 0.14f, 0.16f, 0.82f, 0.85f, 0.90f)
+        trim.addBox(0f, 0.58f, -2.45f, 0.58f, 0.16f, 0.04f, 0.94f, 0.90f, 0.82f)
+        trim.addBox(0f, 0.36f, 2.50f, 0.54f, 0.14f, 0.04f, 0.94f, 0.90f, 0.82f)
         addWheelWells(trim, hw, 1.50f, -1.52f)
 
         addSlopedQuad(glass, -0.82f, 1.03f, 0.70f, 0.82f, 1.03f, 0.70f, 0.74f, 1.44f, 0.20f, -0.74f, 1.44f, 0.20f, 0.10f, 0.18f, 0.30f)
@@ -250,6 +306,11 @@ object VehicleMeshFactory {
         trim.addBox(0f, 0.62f, 2.40f, 1.32f, 0.28f, 0.08f, 0.08f, 0.09f, 0.12f)
         trim.addBox(-hw * 0.96f, 1.10f, 0.56f, 0.24f, 0.14f, 0.16f, 0.12f, 0.14f, 0.18f)
         trim.addBox(hw * 0.96f, 1.10f, 0.56f, 0.24f, 0.14f, 0.16f, 0.12f, 0.14f, 0.18f)
+        // Rear police trunk antenna, badge stripe & license plate
+        trim.addBox(-0.62f, 1.38f, -2.18f, 0.04f, 0.72f, 0.04f, 0.18f, 0.20f, 0.24f)
+        trim.addBox(0f, 0.58f, -2.41f, 0.60f, 0.17f, 0.04f, 0.94f, 0.96f, 1.0f)
+        trim.addBox(0f, 0.34f, 2.42f, 0.56f, 0.14f, 0.04f, 0.94f, 0.96f, 1.0f)
+        trim.addBox(0f, 0.66f, 2.40f, 0.06f, 0.22f, 0.04f, 0.90f, 0.76f, 0.18f) // gold emblem
         addWheelWells(trim, hw, 1.48f, -1.48f)
 
         addSlopedQuad(glass, -0.82f, 1.04f, 0.84f, 0.82f, 1.04f, 0.84f, 0.76f, 1.50f, 0.26f, -0.76f, 1.50f, 0.26f, 0.10f, 0.18f, 0.30f)
@@ -451,59 +512,91 @@ object VehicleMeshFactory {
         return VehicleMeshPair(body.build(), trim.build(), glass.build())
     }
 
-    /** Sculpted 3D Helicopter fuselage, canopy glass, landing skids, tail boom & weapon pods! (Spinning rotors drawn live!) */
+    /** Smooth contoured aerodynamic 3D Helicopter with lofted elliptical teardrop fuselage, rounded canopy dome & tapered tail! */
     private fun buildHelicopter(isGunship: Boolean, isPolice: Boolean): VehicleMeshPair {
-        val body = MeshAccumulator(6400)
-        val trim = MeshAccumulator(5200)
-        val glass = MeshAccumulator(2800)
+        val body = MeshAccumulator(9600)
+        val trim = MeshAccumulator(6400)
+        val glass = MeshAccumulator(4000)
 
-        val hw = if (isGunship) 1.12f else 0.98f
-        val profile = arrayOf(
-            floatArrayOf(2.85f, 0.98f, 1.48f),  // sleek tapered nose
-            floatArrayOf(1.90f, 0.88f, 2.38f),  // bubble cockpit crown
-            floatArrayOf(-0.95f, 0.88f, 2.48f), // main turbine bay
-            floatArrayOf(-2.05f, 1.28f, 2.15f)  // tail boom transition
+        val hw = if (isGunship) 1.14f else 1.02f
+        // Multi-station lofted elliptical fuselage: (z, yCenter, rx, ry)
+        val stations = arrayOf(
+            floatArrayOf(3.05f, 1.16f, 0.22f, 0.18f),  // nose tip
+            floatArrayOf(2.68f, 1.32f, 0.68f, 0.42f),  // nose cone
+            floatArrayOf(1.98f, 1.62f, hw * 0.96f, 0.78f), // cockpit brow
+            floatArrayOf(0.85f, 1.72f, hw * 1.04f, 0.86f), // main cabin mid
+            floatArrayOf(-0.55f, 1.76f, hw * 0.98f, 0.82f), // turbine bay
+            floatArrayOf(-1.65f, 1.74f, 0.64f, 0.56f), // tail transition
+            floatArrayOf(-2.55f, 1.72f, 0.34f, 0.30f), // tail boom root
+            floatArrayOf(-4.95f, 1.74f, 0.18f, 0.20f)  // tail boom end
         )
-        addExtrudedProfile(body, profile, hw, 1f, 1f, 1f)
+        addLoftedEllipticalHull(body, stations, segs = 14, 1f, 1f, 1f)
 
-        // Tail boom & angled vertical stabilizer fin
-        body.addBox(0f, 1.66f, -3.55f, 0.48f, 0.44f, 3.25f, 0.94f, 0.94f, 0.94f)
-        body.addBox(0f, 2.25f, -4.95f, 0.18f, 1.45f, 0.82f, 0.90f, 0.90f, 0.90f)
-        body.addBox(0f, 1.72f, -4.80f, 1.65f, 0.10f, 0.48f, 0.92f, 0.92f, 0.92f)
+        // Swept sculpted vertical tail stabilizer fin & horizontal stabilizer wings
+        val finProfile = arrayOf(
+            floatArrayOf(-4.35f, 1.70f, 1.98f),
+            floatArrayOf(-4.72f, 1.72f, 3.02f),
+            floatArrayOf(-5.30f, 1.74f, 3.05f),
+            floatArrayOf(-5.18f, 1.70f, 1.55f)
+        )
+        addExtrudedProfile(body, finProfile, 0.10f, 0.92f, 0.92f, 0.92f)
+        body.addBox(0f, 1.74f, -4.65f, 1.82f, 0.10f, 0.52f, 0.92f, 0.92f, 0.92f)
 
-        // Police white accent belly or Gunship dark stub wings with dual rocket pods!
+        // Smooth rounded glass canopy wrap over cockpit brow
+        val canopyStations = arrayOf(
+            floatArrayOf(2.74f, 1.38f, 0.64f, 0.38f),
+            floatArrayOf(2.06f, 1.66f, hw * 0.98f, 0.76f),
+            floatArrayOf(1.10f, 1.76f, hw * 1.05f, 0.84f)
+        )
+        addLoftedCanopyArc(glass, canopyStations, segs = 10, 0.08f, 0.19f, 0.32f)
+
+        // Police white accent stripe or Gunship stub wings & rocket pods!
         if (isPolice) {
-            trim.addBox(0f, 1.18f, 0.35f, hw * 2.04f, 0.44f, 2.2f, 0.95f, 0.97f, 1.0f)
+            val stripeStations = arrayOf(
+                floatArrayOf(1.55f, 1.48f, hw * 1.02f, 0.32f),
+                floatArrayOf(-0.65f, 1.50f, hw * 1.00f, 0.30f)
+            )
+            addLoftedEllipticalHull(trim, stripeStations, segs = 12, 0.94f, 0.96f, 1.0f)
         }
         if (isGunship) {
-            // Stub wings & dual unguided rocket pods + nose turret housing
-            trim.addBox(0f, 1.38f, 0.15f, 4.35f, 0.16f, 0.85f, 0.18f, 0.22f, 0.18f)
-            trim.addBox(-1.95f, 1.16f, 0.35f, 0.56f, 0.52f, 1.45f, 0.12f, 0.14f, 0.12f)
-            trim.addBox(1.95f, 1.16f, 0.35f, 0.56f, 0.52f, 1.45f, 0.12f, 0.14f, 0.12f)
-            trim.addBox(0f, 0.78f, 2.38f, 0.44f, 0.32f, 0.65f, 0.10f, 0.11f, 0.13f)
+            trim.addBox(0f, 1.46f, 0.15f, 4.45f, 0.14f, 0.82f, 0.16f, 0.20f, 0.16f)
+            trim.addSphere(-1.98f, 1.24f, 0.35f, 0.30f, 0.26f, 0.82f, 5, 10, 0.12f, 0.14f, 0.12f)
+            trim.addSphere(1.98f, 1.24f, 0.35f, 0.30f, 0.26f, 0.82f, 5, 10, 0.12f, 0.14f, 0.12f)
+            trim.addSphere(0f, 0.88f, 2.38f, 0.26f, 0.20f, 0.34f, 4, 8, 0.10f, 0.11f, 0.13f)
         }
 
-        // Tubular landing skids & cross-struts
-        trim.addBox(-1.05f, 0.16f, 0.25f, 0.14f, 0.14f, 3.65f, 0.16f, 0.18f, 0.22f)
-        trim.addBox(1.05f, 0.16f, 0.25f, 0.14f, 0.14f, 3.65f, 0.16f, 0.18f, 0.22f)
-        trim.addBox(-0.88f, 0.55f, 1.05f, 0.12f, 0.78f, 0.12f, 0.18f, 0.20f, 0.24f)
-        trim.addBox(0.88f, 0.55f, 1.05f, 0.12f, 0.78f, 0.12f, 0.18f, 0.20f, 0.24f)
-        trim.addBox(-0.88f, 0.55f, -0.78f, 0.12f, 0.78f, 0.12f, 0.18f, 0.20f, 0.24f)
-        trim.addBox(0.88f, 0.55f, -0.78f, 0.12f, 0.78f, 0.12f, 0.18f, 0.20f, 0.24f)
-        // Rotor mast housing on top
-        trim.addBox(0f, 2.74f, 0.12f, 0.36f, 0.62f, 0.36f, 0.14f, 0.16f, 0.18f)
+        // Horizontal tail stabilizer endplates
+        trim.addBox(-0.92f, 1.74f, -4.65f, 0.07f, 0.48f, 0.56f, 0.16f, 0.18f, 0.22f)
+        trim.addBox(0.92f, 1.74f, -4.65f, 0.07f, 0.48f, 0.56f, 0.16f, 0.18f, 0.22f)
 
-        // Wrap-around glossy cockpit canopy windshield
-        addSlopedQuad(
-            glass,
-            -hw * 0.88f, 1.46f, 2.78f,
-            hw * 0.88f, 1.46f, 2.78f,
-            hw * 0.80f, 2.34f, 1.88f,
-            -hw * 0.80f, 2.34f, 1.88f,
-            0.08f, 0.20f, 0.34f
-        )
-        addSideWindowQuad(glass, hw * 0.98f, -0.25f, 2.05f, 1.65f, 1.38f, 2.26f, 0.08f, 0.18f, 0.30f)
-        addSideWindowQuad(glass, -hw * 0.98f, -0.25f, 2.05f, 1.65f, 1.38f, 2.26f, 0.08f, 0.18f, 0.30f)
+        // Smooth sculpted twin turboshaft engine nacelles & dark exhaust ducts
+        trim.addSphere(-0.56f, 2.46f, -0.45f, 0.28f, 0.24f, 0.96f, 5, 10, 0.20f, 0.22f, 0.26f)
+        trim.addSphere(0.56f, 2.46f, -0.45f, 0.28f, 0.24f, 0.96f, 5, 10, 0.20f, 0.22f, 0.26f)
+        trim.addSphere(-0.56f, 2.46f, -1.36f, 0.18f, 0.16f, 0.10f, 4, 8, 0.05f, 0.06f, 0.08f)
+        trim.addSphere(0.56f, 2.46f, -1.36f, 0.18f, 0.16f, 0.10f, 4, 8, 0.05f, 0.06f, 0.08f)
+
+        // Chin-mounted rounded electro-optical FLIR camera gimbal turret
+        trim.addSphere(0f, 0.92f, 2.52f, 0.24f, 0.22f, 0.24f, 5, 10, 0.12f, 0.14f, 0.18f)
+        glass.addSphere(0f, 0.92f, 2.72f, 0.13f, 0.12f, 0.08f, 4, 8, 0.06f, 0.32f, 0.48f)
+
+        // Cockpit glare-shield dashboard & dual pilot seats
+        trim.addBox(0f, 1.48f, 1.92f, hw * 1.25f, 0.18f, 0.42f, 0.10f, 0.11f, 0.14f)
+        trim.addBox(-0.34f, 1.56f, 0.98f, 0.42f, 0.64f, 0.36f, 0.14f, 0.16f, 0.19f)
+        trim.addBox(0.34f, 1.56f, 0.98f, 0.42f, 0.64f, 0.36f, 0.14f, 0.16f, 0.19f)
+
+        // Tubular landing skids, upturned front tips & cross-struts
+        trim.addCylinderY(-1.05f, 0.14f, 0.26f, 0.25f, 0.08f, 0.08f, 6, 0.16f, 0.18f, 0.22f)
+        trim.addBox(-1.05f, 0.16f, 0.25f, 0.13f, 0.13f, 3.65f, 0.16f, 0.18f, 0.22f)
+        trim.addBox(1.05f, 0.16f, 0.25f, 0.13f, 0.13f, 3.65f, 0.16f, 0.18f, 0.22f)
+        trim.addBox(-1.05f, 0.28f, 2.12f, 0.13f, 0.24f, 0.26f, 0.16f, 0.18f, 0.22f)
+        trim.addBox(1.05f, 0.28f, 2.12f, 0.13f, 0.24f, 0.26f, 0.16f, 0.18f, 0.22f)
+        trim.addCylinderY(-0.90f, 0.16f, 1.05f, 1.05f, 0.06f, 0.06f, 6, 0.18f, 0.20f, 0.24f)
+        trim.addCylinderY(0.90f, 0.16f, 1.05f, 1.05f, 0.06f, 0.06f, 6, 0.18f, 0.20f, 0.24f)
+        trim.addCylinderY(-0.90f, 0.16f, 1.05f, -0.78f, 0.06f, 0.06f, 6, 0.18f, 0.20f, 0.24f)
+        trim.addCylinderY(0.90f, 0.16f, 1.05f, -0.78f, 0.06f, 0.06f, 6, 0.18f, 0.20f, 0.24f)
+        // Smooth cylindrical rotor mast & swashplate hub
+        trim.addCylinderY(0f, 2.48f, 3.16f, 0.12f, 0.16f, 0.14f, 10, 0.16f, 0.18f, 0.22f)
+        trim.addCylinderY(0f, 2.98f, 3.12f, 0.12f, 0.36f, 0.32f, 12, 0.30f, 0.33f, 0.38f)
 
         return VehicleMeshPair(body.build(), trim.build(), glass.build())
     }
@@ -515,67 +608,110 @@ object VehicleMeshFactory {
         }
     }
 
-    /** Extrudes a closed side profile [(z, yBot, yTop)] across [-hw, +hw] with accurate smooth-facing normals! */
+    /** Smooth beveled extrusion with inward tumblehome & shoulder chamfers so vehicles catch glossy sky highlights! */
     private fun addExtrudedProfile(
         m: MeshAccumulator,
         profile: Array<FloatArray>,
         hw: Float,
         r: Float, g: Float, b: Float
     ) {
+        val bevel = (hw * 0.11f).coerceAtMost(0.14f)
         for (i in 0 until profile.size - 1) {
             val z0 = profile[i][0]; val yb0 = profile[i][1]; val yt0 = profile[i][2]
             val z1 = profile[i + 1][0]; val yb1 = profile[i + 1][1]; val yt1 = profile[i + 1][2]
+            val midY0 = yb0 + (yt0 - yb0) * 0.62f
+            val midY1 = yb1 + (yt1 - yb1) * 0.62f
+            val hwTop = hw - bevel
+            val hwBot = hw * 0.94f
 
             // Top sloped deck face
             val dz = z1 - z0
             val dy = yt1 - yt0
             val len = sqrt(dz * dz + dy * dy).coerceAtLeast(0.001f)
-            val tny = -dz / len
-            val tnz = dy / len
-            // Normalize upward
+            val tny = -dz / len; val tnz = dy / len
             val ny = if (tny >= 0f) tny else -tny
             val nz = if (tny >= 0f) tnz else -tnz
-            m.addQuad(
-                -hw, yt0, z0,
-                -hw, yt1, z1,
-                hw, yt1, z1,
-                hw, yt0, z0,
-                0f, ny, nz, r, g, b
-            )
+            m.addQuad(-hwTop, yt0, z0, -hwTop, yt1, z1, hwTop, yt1, z1, hwTop, yt0, z0, 0f, ny, nz, r, g, b)
 
             // Bottom underbody
-            m.addQuad(
-                -hw, yb1, z1,
-                -hw, yb0, z0,
-                hw, yb0, z0,
-                hw, yb1, z1,
-                0f, -1f, 0f, r * 0.5f, g * 0.5f, b * 0.5f
-            )
+            m.addQuad(-hwBot, yb1, z1, -hwBot, yb0, z0, hwBot, yb0, z0, hwBot, yb1, z1, 0f, -1f, 0f, r * 0.45f, g * 0.45f, b * 0.45f)
 
-            // +X right side panel
-            m.addQuad(
-                hw, yb0, z0,
-                hw, yb1, z1,
-                hw, yt1, z1,
-                hw, yt0, z0,
-                1f, 0f, 0f, r * 0.94f, g * 0.94f, b * 0.94f
-            )
+            // Beveled upper shoulder chamfers (catches dramatic Payback 2 sky/sun specular ribbons!)
+            m.addQuad(hw, midY0, z0, hw, midY1, z1, hwTop, yt1, z1, hwTop, yt0, z0, 0.72f, 0.69f, 0f, r * 0.98f, g * 0.98f, b * 0.98f)
+            m.addQuad(-hw, midY1, z1, -hw, midY0, z0, -hwTop, yt0, z0, -hwTop, yt1, z1, -0.72f, 0.69f, 0f, r * 0.98f, g * 0.98f, b * 0.98f)
 
-            // -X left side panel
-            m.addQuad(
-                -hw, yb1, z1,
-                -hw, yb0, z0,
-                -hw, yt0, z0,
-                -hw, yt1, z1,
-                -1f, 0f, 0f, r * 0.94f, g * 0.94f, b * 0.94f
-            )
+            // Slightly sculpted curved lower flank panels
+            m.addQuad(hwBot, yb0, z0, hwBot, yb1, z1, hw, midY1, z1, hw, midY0, z0, 0.97f, -0.24f, 0f, r * 0.88f, g * 0.88f, b * 0.88f)
+            m.addQuad(-hwBot, yb1, z1, -hwBot, yb0, z0, -hw, midY0, z0, -hw, midY1, z1, -0.97f, -0.24f, 0f, r * 0.88f, g * 0.88f, b * 0.88f)
         }
         // Front cap (+Z)
         val f = profile.first()
-        m.addQuad(-hw, f[1], f[0], hw, f[1], f[0], hw, f[2], f[0], -hw, f[2], f[0], 0f, 0f, 1f, r, g, b)
+        m.addQuad(-hw * 0.95f, f[1], f[0], hw * 0.95f, f[1], f[0], hwTopOrMin(hw, bevel), f[2], f[0], -hwTopOrMin(hw, bevel), f[2], f[0], 0f, 0.12f, 0.99f, r, g, b)
         // Rear cap (-Z)
         val bk = profile.last()
-        m.addQuad(hw, bk[1], bk[0], -hw, bk[1], bk[0], -hw, bk[2], bk[0], hw, bk[2], bk[0], 0f, 0f, -1f, r * 0.88f, g * 0.88f, b * 0.88f)
+        m.addQuad(hw * 0.95f, bk[1], bk[0], -hw * 0.95f, bk[1], bk[0], -hwTopOrMin(hw, bevel), bk[2], bk[0], hwTopOrMin(hw, bevel), bk[2], bk[0], 0f, 0.12f, -0.99f, r * 0.86f, g * 0.86f, b * 0.86f)
+    }
+
+    private fun hwTopOrMin(hw: Float, bevel: Float) = (hw - bevel).coerceAtLeast(hw * 0.72f)
+
+    /** Smooth multi-station lofted elliptical fuselage with true outward smooth normals! */
+    private fun addLoftedEllipticalHull(
+        m: MeshAccumulator,
+        stations: Array<FloatArray>,
+        segs: Int,
+        r: Float, g: Float, b: Float
+    ) {
+        val step = (2.0 * PI / segs).toFloat()
+        for (i in 0 until stations.size - 1) {
+            val z0 = stations[i][0]; val yc0 = stations[i][1]; val rx0 = stations[i][2]; val ry0 = stations[i][3]
+            val z1 = stations[i + 1][0]; val yc1 = stations[i + 1][1]; val rx1 = stations[i + 1][2]; val ry1 = stations[i + 1][3]
+            for (j in 0 until segs) {
+                val a0 = j * step; val a1 = (j + 1) * step
+                val c0 = cos(a0); val s0 = sin(a0)
+                val c1 = cos(a1); val s1 = sin(a1)
+                val shade0 = 0.82f + (s0 * 0.5f + 0.5f) * 0.22f
+                val shade1 = 0.82f + (s1 * 0.5f + 0.5f) * 0.22f
+                m.addVertex(c0 * rx0, yc0 + s0 * ry0, z0, c0, s0, 0f, r * shade0, g * shade0, b * shade0)
+                m.addVertex(c1 * rx0, yc0 + s1 * ry0, z0, c1, s1, 0f, r * shade1, g * shade1, b * shade1)
+                m.addVertex(c1 * rx1, yc1 + s1 * ry1, z1, c1, s1, 0f, r * shade1, g * shade1, b * shade1)
+                m.addVertex(c0 * rx0, yc0 + s0 * ry0, z0, c0, s0, 0f, r * shade0, g * shade0, b * shade0)
+                m.addVertex(c1 * rx1, yc1 + s1 * ry1, z1, c1, s1, 0f, r * shade1, g * shade1, b * shade1)
+                m.addVertex(c0 * rx1, yc1 + s0 * ry1, z1, c0, s0, 0f, r * shade0, g * shade0, b * shade0)
+            }
+        }
+        // Smooth rounded nose cap
+        val f = stations.first()
+        for (j in 0 until segs) {
+            val a0 = j * step; val a1 = (j + 1) * step
+            m.addTri(0f, f[1], f[0] + 0.14f, cos(a0) * f[2], f[1] + sin(a0) * f[3], f[0], cos(a1) * f[2], f[1] + sin(a1) * f[3], f[0], 0f, 0f, 1f, r, g, b)
+        }
+    }
+
+    /** Smooth curved upper canopy windshield dome wrapping around helicopter front! */
+    private fun addLoftedCanopyArc(
+        m: MeshAccumulator,
+        stations: Array<FloatArray>,
+        segs: Int,
+        r: Float, g: Float, b: Float
+    ) {
+        val aStart = 0.08f * PI.toFloat()
+        val aEnd = 0.92f * PI.toFloat()
+        val step = (aEnd - aStart) / segs
+        for (i in 0 until stations.size - 1) {
+            val z0 = stations[i][0]; val yc0 = stations[i][1]; val rx0 = stations[i][2]; val ry0 = stations[i][3]
+            val z1 = stations[i + 1][0]; val yc1 = stations[i + 1][1]; val rx1 = stations[i + 1][2]; val ry1 = stations[i + 1][3]
+            for (j in 0 until segs) {
+                val a0 = aStart + j * step; val a1 = aStart + (j + 1) * step
+                val c0 = cos(a0); val s0 = sin(a0)
+                val c1 = cos(a1); val s1 = sin(a1)
+                m.addVertex(c0 * rx0, yc0 + s0 * ry0, z0, c0, s0, 0.35f, r, g, b, emissive = 0.08f)
+                m.addVertex(c1 * rx0, yc0 + s1 * ry0, z0, c1, s1, 0.35f, r, g, b, emissive = 0.08f)
+                m.addVertex(c1 * rx1, yc1 + s1 * ry1, z1, c1, s1, 0.25f, r, g, b, emissive = 0.08f)
+                m.addVertex(c0 * rx0, yc0 + s0 * ry0, z0, c0, s0, 0.35f, r, g, b, emissive = 0.08f)
+                m.addVertex(c1 * rx1, yc1 + s1 * ry1, z1, c1, s1, 0.25f, r, g, b, emissive = 0.08f)
+                m.addVertex(c0 * rx1, yc1 + s0 * ry1, z1, c0, s0, 0.25f, r, g, b, emissive = 0.08f)
+            }
+        }
     }
 
     private fun addSlopedQuad(

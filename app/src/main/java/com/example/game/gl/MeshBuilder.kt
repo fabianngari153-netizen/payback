@@ -201,6 +201,113 @@ class MeshAccumulator(initialFloats: Int = 60000) {
         }
     }
 
+    /** Smooth shaded UV ellipsoid/sphere with true outward spherical vertex normals! */
+    fun addSphere(
+        cx: Float, cy: Float, cz: Float,
+        rx: Float, ry: Float, rz: Float,
+        stacks: Int, slices: Int,
+        r: Float, g: Float, b: Float,
+        emissive: Float = 0f
+    ) {
+        for (i in 0 until stacks) {
+            val v0 = i.toFloat() / stacks
+            val v1 = (i + 1).toFloat() / stacks
+            val phi0 = (v0 - 0.5f) * PI.toFloat()
+            val phi1 = (v1 - 0.5f) * PI.toFloat()
+            val cp0 = cos(phi0); val sp0 = sin(phi0)
+            val cp1 = cos(phi1); val sp1 = sin(phi1)
+            for (j in 0 until slices) {
+                val u0 = j.toFloat() / slices
+                val u1 = (j + 1).toFloat() / slices
+                val t0 = u0 * (2f * PI.toFloat())
+                val t1 = u1 * (2f * PI.toFloat())
+                val ct0 = cos(t0); val st0 = sin(t0)
+                val ct1 = cos(t1); val st1 = sin(t1)
+
+                val n00x = cp0 * ct0; val n00y = sp0; val n00z = cp0 * st0
+                val n10x = cp0 * ct1; val n10y = sp0; val n10z = cp0 * st1
+                val n11x = cp1 * ct1; val n11y = sp1; val n11z = cp1 * st1
+                val n01x = cp1 * ct0; val n01y = sp1; val n01z = cp1 * st0
+
+                val shade0 = 0.80f + (sp0 * 0.5f + 0.5f) * 0.28f
+                val shade1 = 0.80f + (sp1 * 0.5f + 0.5f) * 0.28f
+
+                addVertex(cx + n00x * rx, cy + n00y * ry, cz + n00z * rz, n00x, n00y, n00z, r * shade0, g * shade0, b * shade0, emissive, u0, v0)
+                addVertex(cx + n10x * rx, cy + n10y * ry, cz + n10z * rz, n10x, n10y, n10z, r * shade0, g * shade0, b * shade0, emissive, u1, v0)
+                addVertex(cx + n11x * rx, cy + n11y * ry, cz + n11z * rz, n11x, n11y, n11z, r * shade1, g * shade1, b * shade1, emissive, u1, v1)
+
+                addVertex(cx + n00x * rx, cy + n00y * ry, cz + n00z * rz, n00x, n00y, n00z, r * shade0, g * shade0, b * shade0, emissive, u0, v0)
+                addVertex(cx + n11x * rx, cy + n11y * ry, cz + n11z * rz, n11x, n11y, n11z, r * shade1, g * shade1, b * shade1, emissive, u1, v1)
+                addVertex(cx + n01x * rx, cy + n01y * ry, cz + n01z * rz, n01x, n01y, n01z, r * shade1, g * shade1, b * shade1, emissive, u0, v1)
+            }
+        }
+    }
+
+    /** Smooth vertical capsule centered at origin (total height = bodyH + 2*radius) for organic human limbs & torsos! */
+    fun addCapsuleY(radius: Float, bodyH: Float, stacks: Int, slices: Int, r: Float, g: Float, b: Float) {
+        val halfH = bodyH * 0.5f
+        val hemiStacks = (stacks / 2).coerceAtLeast(3)
+        // Top hemisphere
+        for (i in 0 until hemiStacks) {
+            val phi0 = (i.toFloat() / hemiStacks) * (PI.toFloat() * 0.5f)
+            val phi1 = ((i + 1).toFloat() / hemiStacks) * (PI.toFloat() * 0.5f)
+            val cp0 = cos(phi0); val sp0 = sin(phi0)
+            val cp1 = cos(phi1); val sp1 = sin(phi1)
+            for (j in 0 until slices) {
+                val t0 = (j.toFloat() / slices) * (2f * PI.toFloat())
+                val t1 = ((j + 1).toFloat() / slices) * (2f * PI.toFloat())
+                val ct0 = cos(t0); val st0 = sin(t0)
+                val ct1 = cos(t1); val st1 = sin(t1)
+                val x00 = cp0 * ct0; val y00 = sp0; val z00 = cp0 * st0
+                val x10 = cp0 * ct1; val y10 = sp0; val z10 = cp0 * st1
+                val x11 = cp1 * ct1; val y11 = sp1; val z11 = cp1 * st1
+                val x01 = cp1 * ct0; val y01 = sp1; val z01 = cp1 * st0
+                addVertex(x00 * radius, halfH + y00 * radius, z00 * radius, x00, y00, z00, r, g, b)
+                addVertex(x10 * radius, halfH + y10 * radius, z10 * radius, x10, y10, z10, r, g, b)
+                addVertex(x11 * radius, halfH + y11 * radius, z11 * radius, x11, y11, z11, r, g, b)
+                addVertex(x00 * radius, halfH + y00 * radius, z00 * radius, x00, y00, z00, r, g, b)
+                addVertex(x11 * radius, halfH + y11 * radius, z11 * radius, x11, y11, z11, r, g, b)
+                addVertex(x01 * radius, halfH + y01 * radius, z01 * radius, x01, y01, z01, r, g, b)
+            }
+        }
+        // Smooth cylindrical shaft
+        for (j in 0 until slices) {
+            val t0 = (j.toFloat() / slices) * (2f * PI.toFloat())
+            val t1 = ((j + 1).toFloat() / slices) * (2f * PI.toFloat())
+            val ct0 = cos(t0); val st0 = sin(t0)
+            val ct1 = cos(t1); val st1 = sin(t1)
+            addVertex(ct0 * radius, -halfH, st0 * radius, ct0, 0f, st0, r, g, b)
+            addVertex(ct1 * radius, -halfH, st1 * radius, ct1, 0f, st1, r, g, b)
+            addVertex(ct1 * radius, halfH, st1 * radius, ct1, 0f, st1, r, g, b)
+            addVertex(ct0 * radius, -halfH, st0 * radius, ct0, 0f, st0, r, g, b)
+            addVertex(ct1 * radius, halfH, st1 * radius, ct1, 0f, st1, r, g, b)
+            addVertex(ct0 * radius, halfH, st0 * radius, ct0, 0f, st0, r, g, b)
+        }
+        // Bottom hemisphere
+        for (i in 0 until hemiStacks) {
+            val phi0 = -(i.toFloat() / hemiStacks) * (PI.toFloat() * 0.5f)
+            val phi1 = -((i + 1).toFloat() / hemiStacks) * (PI.toFloat() * 0.5f)
+            val cp0 = cos(phi0); val sp0 = sin(phi0)
+            val cp1 = cos(phi1); val sp1 = sin(phi1)
+            for (j in 0 until slices) {
+                val t0 = (j.toFloat() / slices) * (2f * PI.toFloat())
+                val t1 = ((j + 1).toFloat() / slices) * (2f * PI.toFloat())
+                val ct0 = cos(t0); val st0 = sin(t0)
+                val ct1 = cos(t1); val st1 = sin(t1)
+                val x00 = cp0 * ct0; val y00 = sp0; val z00 = cp0 * st0
+                val x10 = cp0 * ct1; val y10 = sp0; val z10 = cp0 * st1
+                val x11 = cp1 * ct1; val y11 = sp1; val z11 = cp1 * st1
+                val x01 = cp1 * ct0; val y01 = sp1; val z01 = cp1 * st0
+                addVertex(x00 * radius, -halfH + y00 * radius, z00 * radius, x00, y00, z00, r, g, b)
+                addVertex(x11 * radius, -halfH + y11 * radius, z11 * radius, x11, y11, z11, r, g, b)
+                addVertex(x10 * radius, -halfH + y10 * radius, z10 * radius, x10, y10, z10, r, g, b)
+                addVertex(x00 * radius, -halfH + y00 * radius, z00 * radius, x00, y00, z00, r, g, b)
+                addVertex(x01 * radius, -halfH + y01 * radius, z01 * radius, x01, y01, z01, r, g, b)
+                addVertex(x11 * radius, -halfH + y11 * radius, z11 * radius, x11, y11, z11, r, g, b)
+            }
+        }
+    }
+
     fun build(): GpuMesh {
         val buf = ByteBuffer.allocateDirect(count * 4)
             .order(ByteOrder.nativeOrder())
@@ -395,8 +502,9 @@ object MeshBuilder {
             // Corner fire hydrant + roadside bench on alternating blocks
             val hx = sw.x - sw.width * 0.43f
             val hz = sw.z + sw.depth * 0.43f
-            details.addCylinderY(hx, CityConfig.SIDEWALK_Y, CityConfig.SIDEWALK_Y + 0.85f, hz, 0.18f, 0.15f, 6, 0.86f, 0.16f, 0.14f)
-            details.addBox(hx, CityConfig.SIDEWALK_Y + 0.65f, hz, 0.46f, 0.14f, 0.14f, 0.86f, 0.16f, 0.14f)
+            details.addCylinderY(hx, CityConfig.SIDEWALK_Y, CityConfig.SIDEWALK_Y + 0.78f, hz, 0.18f, 0.15f, 8, 0.78f, 0.14f, 0.12f)
+            details.addSphere(hx, CityConfig.SIDEWALK_Y + 0.78f, hz, 0.16f, 0.14f, 0.16f, 4, 8, 0.80f, 0.15f, 0.13f)
+            details.addBox(hx, CityConfig.SIDEWALK_Y + 0.62f, hz, 0.44f, 0.12f, 0.12f, 0.78f, 0.14f, 0.12f)
 
             if (idx % 2 == 0) {
                 val bx = sw.x + 8f
@@ -461,18 +569,39 @@ object MeshBuilder {
                     b.accentR, b.accentG, b.accentB, emissive = 0.95f
                 )
             }
-            // Rooftop mechanical penthouses, water towers, helipads & tall radio spires!
+            // Rooftop mechanical penthouses, corner spires & CLEAR PAINTED HELIPADS ('H') for landing!
             if (b.style == BuildingStyle.SKYSCRAPER) {
+                val roofY = b.height + CityConfig.SIDEWALK_Y + 0.72f
+                // Tuck AC penthouse neatly in the corner so the center stays open for landing!
                 details.addBox(
-                    b.x - b.width * 0.16f, b.height + CityConfig.SIDEWALK_Y + 1.6f, b.z - b.depth * 0.12f,
-                    b.width * 0.30f, 2.2f, b.depth * 0.28f,
+                    b.x - b.width * 0.34f, roofY + 0.9f, b.z - b.depth * 0.34f,
+                    b.width * 0.22f, 1.8f, b.depth * 0.22f,
                     0.30f, 0.33f, 0.39f
                 )
-                // Aviation spire with glowing red warning beacon
+                // Painted circular landing pad + yellow ring + bold white 'H' + 4 glowing corner beacons!
+                val padR = (minOf(b.width, b.depth) * 0.34f).coerceIn(3.8f, 6.2f)
+                details.addHorizontalDisc(b.x, roofY + 0.02f, b.z, padR, 24, 0.16f, 0.18f, 0.22f)
+                details.addHorizontalRing(b.x, roofY + 0.04f, b.z, padR - 0.38f, padR, 24, 1.0f, 0.80f, 0.12f, emissive = 0.65f)
+                // Bold crisp white 'H' inside the helipad circle
+                val hSize = padR * 0.42f
+                details.addQuad(b.x - hSize, roofY + 0.05f, b.z - hSize, b.x - hSize, roofY + 0.05f, b.z + hSize, b.x - hSize + 0.45f, roofY + 0.05f, b.z + hSize, b.x - hSize + 0.45f, roofY + 0.05f, b.z - hSize, 0f, 1f, 0f, 0.94f, 0.96f, 1.0f, emissive = 0.45f)
+                details.addQuad(b.x + hSize - 0.45f, roofY + 0.05f, b.z - hSize, b.x + hSize - 0.45f, roofY + 0.05f, b.z + hSize, b.x + hSize, roofY + 0.05f, b.z + hSize, b.x + hSize, roofY + 0.05f, b.z - hSize, 0f, 1f, 0f, 0.94f, 0.96f, 1.0f, emissive = 0.45f)
+                details.addQuad(b.x - hSize, roofY + 0.05f, b.z - 0.25f, b.x - hSize, roofY + 0.05f, b.z + 0.25f, b.x + hSize, roofY + 0.05f, b.z + 0.25f, b.x + hSize, roofY + 0.05f, b.z - 0.25f, 0f, 1f, 0f, 0.94f, 0.96f, 1.0f, emissive = 0.45f)
+                // 4 corner illuminated aviation pad beacons (cyan/amber)
+                val cxOff = b.width * 0.44f
+                val czOff = b.depth * 0.44f
+                for (sx in floatArrayOf(-1f, 1f)) {
+                    for (sz in floatArrayOf(-1f, 1f)) {
+                        details.addBox(b.x + sx * cxOff, roofY + 0.16f, b.z + sz * czOff, 0.42f, 0.32f, 0.42f, 0.10f, 0.92f, 1.0f, emissive = 1.6f)
+                    }
+                }
+                // Corner aviation spire with red warning beacon (clear of landing center!)
                 if (b.height > 26f) {
-                    val spireBase = b.height + CityConfig.SIDEWALK_Y + 2.6f
-                    details.addCylinderY(b.x, spireBase, spireBase + 9.5f, b.z, 0.18f, 0.04f, 5, 0.62f, 0.66f, 0.72f)
-                    details.addBox(b.x, spireBase + 9.6f, b.z, 0.5f, 0.5f, 0.5f, 1.0f, 0.14f, 0.18f, emissive = 1.6f)
+                    val spX = b.x - b.width * 0.34f
+                    val spZ = b.z - b.depth * 0.34f
+                    val spireBase = roofY + 1.8f
+                    details.addCylinderY(spX, spireBase, spireBase + 8.5f, spZ, 0.16f, 0.04f, 5, 0.62f, 0.66f, 0.72f)
+                    details.addBox(spX, spireBase + 8.6f, spZ, 0.48f, 0.48f, 0.48f, 1.0f, 0.14f, 0.18f, emissive = 1.8f)
                 }
             }
             if (b.style == BuildingStyle.MIDRISE && b.id % 2 == 0) {
@@ -568,12 +697,12 @@ object MeshBuilder {
                     )
                 }
             } else {
-                val h = 3.4f * t.scale
-                details.addCylinderY(t.x, baseY, baseY + h, t.z, 0.36f * t.scale, 0.24f * t.scale, 7, 0.38f, 0.25f, 0.15f)
-                // Multi-cluster leafy canopy for organic natural silhouette!
-                details.addBox(t.x, baseY + h + 1.4f * t.scale, t.z, 3.0f * t.scale, 2.2f * t.scale, 3.0f * t.scale, 0.16f, 0.48f, 0.20f)
-                details.addBox(t.x + 1.0f * t.scale, baseY + h + 0.9f * t.scale, t.z + 0.7f * t.scale, 2.0f * t.scale, 1.7f * t.scale, 2.0f * t.scale, 0.20f, 0.56f, 0.24f)
-                details.addBox(t.x - 0.9f * t.scale, baseY + h + 2.0f * t.scale, t.z - 0.5f * t.scale, 2.1f * t.scale, 1.6f * t.scale, 2.1f * t.scale, 0.22f, 0.62f, 0.26f)
+                val h = 3.5f * t.scale
+                details.addCylinderY(t.x, baseY, baseY + h, t.z, 0.36f * t.scale, 0.22f * t.scale, 7, 0.34f, 0.24f, 0.15f)
+                // Organic multi-sphere shaded leafy canopy (fast low-overhead smooth geometry!)
+                details.addSphere(t.x, baseY + h + 1.45f * t.scale, t.z, 1.85f * t.scale, 1.35f * t.scale, 1.85f * t.scale, 4, 7, 0.15f, 0.36f, 0.16f)
+                details.addSphere(t.x + 1.05f * t.scale, baseY + h + 0.95f * t.scale, t.z + 0.72f * t.scale, 1.25f * t.scale, 1.05f * t.scale, 1.25f * t.scale, 4, 6, 0.18f, 0.42f, 0.19f)
+                details.addSphere(t.x - 0.92f * t.scale, baseY + h + 1.85f * t.scale, t.z - 0.55f * t.scale, 1.35f * t.scale, 1.10f * t.scale, 1.35f * t.scale, 4, 6, 0.20f, 0.46f, 0.21f)
             }
         }
 
@@ -606,8 +735,52 @@ object MeshBuilder {
     }
 
     fun buildShadowDisc(): GpuMesh {
-        val m = MeshAccumulator(1200)
-        m.addHorizontalDisc(0f, 0f, 0f, 1f, 18, 0.03f, 0.04f, 0.08f)
+        // UV-mapped unit quad sampled with radial soft contact-shadow texture!
+        val m = MeshAccumulator(240)
+        m.addQuad(
+            -1f, 0f, -1f,
+            1f, 0f, -1f,
+            1f, 0f, 1f,
+            -1f, 0f, 1f,
+            0f, 1f, 0f, 1f, 1f, 1f,
+            emissive = 0f, u0 = 0f, v0 = 0f, u1 = 1f, v1 = 1f
+        )
+        return m.build()
+    }
+
+    /** Smooth unit sphere (diameter 1) for realistic rounded heads, shoulders, elbows, knees & foliage. */
+    fun buildSphere(stacks: Int = 8, slices: Int = 12): GpuMesh {
+        val m = MeshAccumulator(stacks * slices * 72 + 128)
+        m.addSphere(0f, 0f, 0f, 0.5f, 0.5f, 0.5f, stacks, slices, 1f, 1f, 1f)
+        return m.build()
+    }
+
+    /** Smooth vertical capsule (total height 1.0, diameter 0.50) for realistic tapered limbs & torsos. */
+    fun buildCapsuleY(stacks: Int = 6, slices: Int = 10): GpuMesh {
+        val m = MeshAccumulator(stacks * slices * 96 + 512)
+        m.addCapsuleY(0.25f, 0.50f, stacks, slices, 1f, 1f, 1f)
+        return m.build()
+    }
+
+    /** Smooth Z-axis cylinder (length 1.0, diameter 1.0) for tank cannon barrels, rockets, exhausts & turbines. */
+    fun buildCylinderZ(segments: Int = 12): GpuMesh {
+        val m = MeshAccumulator(segments * 96 + 128)
+        val step = (2.0 * PI / segments).toFloat()
+        for (i in 0 until segments) {
+            val a0 = i * step
+            val a1 = (i + 1) * step
+            val c0 = cos(a0); val s0 = sin(a0)
+            val c1 = cos(a1); val s1 = sin(a1)
+            m.addVertex(c0 * 0.5f, s0 * 0.5f, -0.5f, c0, s0, 0f, 1f, 1f, 1f)
+            m.addVertex(c1 * 0.5f, s1 * 0.5f, -0.5f, c1, s1, 0f, 1f, 1f, 1f)
+            m.addVertex(c1 * 0.5f, s1 * 0.5f, 0.5f, c1, s1, 0f, 1f, 1f, 1f)
+            m.addVertex(c0 * 0.5f, s0 * 0.5f, -0.5f, c0, s0, 0f, 1f, 1f, 1f)
+            m.addVertex(c1 * 0.5f, s1 * 0.5f, 0.5f, c1, s1, 0f, 1f, 1f, 1f)
+            m.addVertex(c0 * 0.5f, s0 * 0.5f, 0.5f, c0, s0, 0f, 1f, 1f, 1f)
+            // Front & rear caps
+            m.addTri(0f, 0f, 0.5f, c0 * 0.5f, s0 * 0.5f, 0.5f, c1 * 0.5f, s1 * 0.5f, 0.5f, 0f, 0f, 1f, 1f, 1f, 1f)
+            m.addTri(0f, 0f, -0.5f, c1 * 0.5f, s1 * 0.5f, -0.5f, c0 * 0.5f, s0 * 0.5f, -0.5f, 0f, 0f, -1f, 1f, 1f, 1f)
+        }
         return m.build()
     }
 

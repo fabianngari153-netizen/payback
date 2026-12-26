@@ -99,6 +99,18 @@ class CitySimulation(
     // Payback 2 Knockout Brawl goal
     val brawlKoGoal = 10
 
+    // Payback 2 Turf Wars (CONQUEST) zones
+    class TurfZone(val label: String, val x: Float, val z: Float, var progress: Float = 0f, var captured: Boolean = false)
+    val turfZones = listOf(
+        TurfZone("A", 0f, -60f),
+        TurfZone("B", -60f, 60f),
+        TurfZone("C", 60f, 60f)
+    )
+
+    // Police arrest / BUSTED mechanic!
+    var arrestProgress = 0f
+    var busted = false
+
     // Transient event banner
     var eventBanner: String? = null
     var eventBannerColor: Long = 0xFFFFC933
@@ -110,6 +122,9 @@ class CitySimulation(
     private var airPatrolSpawnCooldown = 0f
     private var swatSpawnCooldown = 0f
     private var rotorAudioAccum = 0f
+    private var engineAudioAccum = 0f
+    private var screechAudioAccum = 0f
+    private var stepAudioAccum = 0f
 
     // Scratch arrays (avoid GC in 60Hz loop)
     private val tmpPos = FloatArray(2)
@@ -178,6 +193,8 @@ class CitySimulation(
             knockouts = 0
             bestCombo = 1
             finished = false
+            busted = false
+            arrestProgress = 0f
             finalRank = 1
             isNewRecord = false
             crownHeldByPlayer = false
@@ -189,6 +206,7 @@ class CitySimulation(
             swagSpawnIdx = 0
             swagX = swagSpawns[0].first
             swagZ = swagSpawns[0].second
+            turfZones.forEach { it.progress = 0f; it.captured = false }
             driftScoreAccum = 0f
             garageCooldown = 0f
             screenShake = 0f
@@ -418,6 +436,17 @@ class CitySimulation(
                     spawnBrawlBots(5)
                     if (startPlaying) showBanner("KNOCKOUT — 10 KOs!", 0xFFFF2E93)
                 }
+                GameMode.CONQUEST -> {
+                    modeTimer = 120f
+                    player.x = 0f; player.z = 24f; player.y = CityConfig.ROAD_Y; player.yaw = PI.toFloat()
+                    if (ride != null) {
+                        ride.x = 0f; ride.z = 24f; ride.yaw = PI.toFloat()
+                        player.inVehicleId = ride.id
+                    }
+                    if (heatLevel < 1) { heatLevel = 1; heatPoints = 30f }
+                    spawnBrawlBots(3)
+                    if (startPlaying) showBanner("CAPTURE TURFS A, B & C!", 0xFF00E5FF)
+                }
             }
 
             screenState = if (startPlaying) ScreenState.PLAYING else ScreenState.MENU
@@ -596,6 +625,13 @@ class CitySimulation(
             // Return manual camera offset smoothly when moving
             input.cameraYawOffset *= (1f - dt * 1.8f).coerceAtLeast(0f)
             player.walkPhase += dt * (9f + mag * 5f)
+            if (player.grounded) {
+                stepAudioAccum += dt
+                if (stepAudioAccum >= 0.30f) {
+                    stepAudioAccum = 0f
+                    onAudio(AudioEvent.FOOTSTEP, 0.24f)
+                }
+            }
         } else {
             player.vx *= (1f - dt * 11f).coerceAtLeast(0f)
             player.vz *= (1f - dt * 11f).coerceAtLeast(0f)
@@ -631,16 +667,16 @@ class CitySimulation(
             }
         }
 
-        // Apply movement & collisions
+        // Apply movement & height-aware collisions (allows walking safely on skyscraper rooftops!)
         player.x += player.vx * dt
         player.z += player.vz * dt
         tmpPos[0] = player.x
         tmpPos[1] = player.z
-        world.resolveCollisions(tmpPos, 0.55f)
+        world.resolveCollisions(tmpPos, 0.55f, player.y)
         player.x = tmpPos[0]
         player.z = tmpPos[1]
 
-        // Gravity & ground check
+        // Gravity & ground/rooftop check
         val groundY = world.getGroundHeightAt(player.x, player.z, player.y)
         player.vy -= 26f * dt
         player.y += player.vy * dt
@@ -741,6 +777,13 @@ class CitySimulation(
         if (v.grounded) {
             if (throttle > 0.05f) {
                 forwardVel += v.kind.accel * boostMult * throttle * dt
+                engineAudioAccum += dt
+                val revInterval = (0.28f - (abs(forwardVel) / 48f) * 0.12f).coerceIn(0.14f, 0.28f)
+                if (engineAudioAccum >= revInterval) {
+                    engineAudioAccum = 0f
+                    val intensity = ((abs(forwardVel) / maxSpd).coerceIn(0.25f, 1.0f) * throttle).coerceIn(0.2f, 1.0f)
+                    onAudio(AudioEvent.ENGINE_REV, intensity)
+                }
             } else if (throttle < -0.05f) {
                 if (forwardVel > 2.5f) {
                     // Handbrake drift!
@@ -782,6 +825,11 @@ class CitySimulation(
         if (v.grounded && drifting && abs(forwardVel) > 9f) {
             v.driftFactor = (v.driftFactor + dt * 4f).coerceAtMost(1f)
             spawnDriftSmoke(v)
+            screechAudioAccum += dt
+            if (screechAudioAccum >= 0.26f) {
+                screechAudioAccum = 0f
+                onAudio(AudioEvent.TIRE_SCREECH, (abs(forwardVel) / 30f).coerceIn(0.35f, 0.9f))
+            }
             skidAccum += dt
             if (skidAccum >= 0.032f) {
                 skidAccum = 0f
@@ -804,6 +852,7 @@ class CitySimulation(
             }
         } else {
             v.driftFactor = (v.driftFactor - dt * 5f).coerceAtLeast(0f)
+            screechAudioAccum = 0.22f
         }
 
         // Convert local velocities back to world space
@@ -892,12 +941,14 @@ class CitySimulation(
 
     /** Smooth arcade Z-axis helicopter flight controller with hovering, banking, altitude Up/Down & gunship dual weapons! */
     private fun updateDrivenHelicopter(v: Vehicle, dt: Float) {
-        v.rotorSpin = (v.rotorSpin + dt * 1.4f).coerceAtMost(1f)
-        v.rotorAngle += dt * (4f + v.rotorSpin * 26f)
+        // Realistic rotor spool-up physics! Needs RPM before generating full lift.
+        v.rotorSpin = (v.rotorSpin + dt * 0.85f).coerceAtMost(1f)
+        v.rotorAngle += dt * (3f + v.rotorSpin * 32f)
         rotorAudioAccum += dt
-        if (rotorAudioAccum >= 0.21f) {
+        val rotorPeriod = (0.34f - v.rotorSpin * 0.16f).coerceIn(0.18f, 0.34f)
+        if (rotorAudioAccum >= rotorPeriod && screenState == ScreenState.PLAYING) {
             rotorAudioAccum = 0f
-            onAudio(AudioEvent.HELI_ROTOR, 0.42f)
+            onAudio(AudioEvent.HELI_ROTOR, (0.18f + v.rotorSpin * 0.30f))
         }
 
         // Fire Attack Gunship dual pulse cannons & unguided rocket pods!
@@ -938,49 +989,76 @@ class CitySimulation(
         }
         val boost = if (wantsNitro) 1.38f else 1.0f
 
+        // Smooth rooftop-aware ground height! (Returns skyscraper roof Y when above the roof!)
+        val groundY = world.getGroundHeightAt(v.x, v.z, v.y)
+        val hasLift = v.rotorSpin >= 0.55f
+        val airborne = v.y > groundY + 0.35f
+
         // Smooth yaw turn
-        v.yaw += steer * v.kind.turnRate * dt
+        v.yaw += steer * (if (airborne) v.kind.turnRate else 0.7f) * dt
         val fwdX = sin(v.yaw)
         val fwdZ = cos(v.yaw)
 
-        // Momentum-based horizontal velocity
-        val targetVx = fwdX * throttle * v.kind.maxSpeed * boost
-        val targetVz = fwdZ * throttle * v.kind.maxSpeed * boost
-        val accelLerp = (dt * (if (abs(throttle) > 0.1f) 3.4f else 2.2f)).coerceAtMost(1f)
+        // Momentum-based horizontal flight velocity
+        val targetVx = if (airborne && hasLift) fwdX * throttle * v.kind.maxSpeed * boost else 0f
+        val targetVz = if (airborne && hasLift) fwdZ * throttle * v.kind.maxSpeed * boost else 0f
+        val accelLerp = (dt * (if (abs(throttle) > 0.1f) 3.1f else 1.9f)).coerceAtMost(1f)
         v.vx += (targetVx - v.vx) * accelLerp
         v.vz += (targetVz - v.vz) * accelLerp
         v.speed = hypot(v.vx, v.vz)
 
-        // Smooth altitude climb / descend
-        val groundY = world.getGroundHeightAt(v.x, v.z, 0.2f)
+        // Climb / Descend / Hover with gentle ground-effect cushion near rooftops & streets!
         var targetVy = 0f
-        if (input.altitudeUp) targetVy += 16f
-        if (input.altitudeDown) targetVy -= 15f
-        if (!input.altitudeUp && !input.altitudeDown && v.y < groundY + 1.0f && abs(throttle) > 0.15f) {
-            // Auto lift gently off the ground when player pushes Gas!
-            targetVy = 11f
+        if (hasLift) {
+            if (input.altitudeUp) targetVy += 15.5f
+            if (input.altitudeDown) targetVy -= 11.5f
+            if (!input.altitudeUp && !input.altitudeDown && !airborne && abs(throttle) > 0.18f) {
+                targetVy = 9.5f // Smooth takeoff assist when pushing forward
+            }
+            if (!input.altitudeUp && input.altitudeDown && (v.y - groundY) < 4.5f) {
+                // Soft flare cushion right before touching down on a rooftop helipad!
+                targetVy = -4.5f
+            }
+        } else {
+            targetVy = -6f
         }
-        v.vy += (targetVy - v.vy) * (dt * 4.5f).coerceAtMost(1f)
+        v.vy += (targetVy - v.vy) * (dt * 4.2f).coerceAtMost(1f)
 
         v.x = (v.x + v.vx * dt).coerceIn(-CityConfig.WORLD_LIMIT, CityConfig.WORLD_LIMIT)
         v.z = (v.z + v.vz * dt).coerceIn(-CityConfig.WORLD_LIMIT, CityConfig.WORLD_LIMIT)
-        v.y = (v.y + v.vy * dt).coerceIn(groundY, 64f)
-        v.grounded = v.y <= groundY + 0.25f
+        val nextGroundY = world.getGroundHeightAt(v.x, v.z, v.y)
+        v.y = (v.y + v.vy * dt).coerceIn(nextGroundY, 68f)
 
-        // Deflect off tall skyscrapers only while below rooftop height
-        if (v.y < 32f) {
-            tmpPos[0] = v.x; tmpPos[1] = v.z
-            val hit = world.resolveCollisions(tmpPos, v.kind.halfWidth + 0.8f)
-            if (hit != null && v.y < 24f) {
-                v.x = tmpPos[0]; v.z = tmpPos[1]
-                v.vx *= 0.4f; v.vz *= 0.4f
-                spawnSparks(v.x, v.y + 1.2f, v.z, 5)
-            }
+        // Downwash dust puffs when hovering close over a street or building rooftop!
+        val agl = v.y - nextGroundY
+        if (hasLift && agl in 0.2f..7.5f && rng.nextFloat() < 0.35f) {
+            spawnDust(v.x + (rng.nextFloat() - 0.5f) * 4.5f, nextGroundY + 0.15f, v.z + (rng.nextFloat() - 0.5f) * 4.5f, 1)
         }
 
-        // Expressive nose-down pitch & banking roll!
-        val targetPitch = (throttle * 0.22f).coerceIn(-0.28f, 0.28f)
-        val targetRoll = (-steer * 0.34f).coerceIn(-0.38f, 0.38f)
+        val wasGrounded = v.grounded
+        v.grounded = v.y <= nextGroundY + 0.28f
+        if (v.grounded && !wasGrounded && v.vy < -2f) {
+            onAudio(AudioEvent.IMPACT_LIGHT, 0.48f)
+            if (nextGroundY > 8f) {
+                addScore(250, "ROOFTOP LANDING!", 0xFF00E5FF)
+                spawnShockwave(v.x, nextGroundY + 0.25f, v.z, 7.5f, 0f, 0.92f, 1f)
+            }
+            v.vy = 0f
+        }
+
+        // Height-aware building collision: glides freely OVER roofs, deflects off side walls!
+        tmpPos[0] = v.x; tmpPos[1] = v.z
+        val hit = world.resolveCollisions(tmpPos, v.kind.halfWidth + 0.8f, v.y)
+        if (hit != null) {
+            v.x = tmpPos[0]; v.z = tmpPos[1]
+            v.vx *= 0.38f; v.vz *= 0.38f
+            spawnSparks(v.x, v.y + 1.2f, v.z, 5)
+            onAudio(AudioEvent.IMPACT_LIGHT, 0.45f)
+        }
+
+        // Expressive nose-down pitch & banking roll (levels smoothly when landed!)
+        val targetPitch = if (v.grounded) 0f else (throttle * 0.22f).coerceIn(-0.28f, 0.28f)
+        val targetRoll = if (v.grounded) 0f else (-steer * 0.34f).coerceIn(-0.38f, 0.38f)
         v.pitchTilt += (targetPitch - v.pitchTilt) * (dt * 5.5f).coerceAtMost(1f)
         v.rollTilt += (targetRoll - v.rollTilt) * (dt * 5.5f).coerceAtMost(1f)
     }
@@ -1075,8 +1153,8 @@ class CitySimulation(
         v.yaw += wrapAngle(desiredYaw - v.yaw) * (dt * 3.5f).coerceAtMost(1f)
         v.pitchTilt = 0.14f
         v.rollTilt = -0.18f
-        if (hypot(v.x - player.x, v.z - player.z) < 42f && heatLevel >= 3) {
-            onAudio(AudioEvent.HELI_ROTOR, 0.25f)
+        if (screenState == ScreenState.PLAYING && hypot(v.x - player.x, v.z - player.z) < 42f && heatLevel >= 3) {
+            onAudio(AudioEvent.HELI_ROTOR, 0.22f)
         }
     }
 
@@ -1220,13 +1298,20 @@ class CitySimulation(
             val dz = player.z - v.z
             val dist = hypot(dx, dz)
             if (dist < 42f) {
-                onAudio(AudioEvent.SIREN_CHIRP, 0.22f)
+                onAudio(AudioEvent.SIREN_CHIRP, 0.20f)
             }
-            val targetYaw = atan2(dx, dz)
+            // Smart intercept steering so police actively box you in instead of circling!
+            val pv = getPlayerVehicle()
+            val leadX = player.x + (pv?.vx ?: player.vx) * 0.35f
+            val leadZ = player.z + (pv?.vz ?: player.vz) * 0.35f
+            val targetYaw = atan2(leadX - v.x, leadZ - v.z)
             val diff = wrapAngle(targetYaw - v.yaw)
-            v.yaw += diff * (dt * 3.8f).coerceAtMost(1f)
-            val chaseSpeed = (20f + heatLevel * 4.2f).coerceAtMost(38f)
-            v.speed += (chaseSpeed - v.speed) * (dt * 3.5f).coerceAtMost(1f)
+            v.yaw += diff * (dt * 4.8f).coerceAtMost(1f)
+            val desiredSpd = when {
+                dist < 8.5f -> 12f // Box in & arrest!
+                else -> (22f + heatLevel * 4.4f).coerceAtMost(40f)
+            }
+            v.speed += (desiredSpd - v.speed) * (dt * 4.0f).coerceAtMost(1f)
             v.vx = sin(v.yaw) * v.speed
             v.vz = cos(v.yaw) * v.speed
             v.wheelSpin += v.speed * dt * 1.8f
@@ -1235,12 +1320,13 @@ class CitySimulation(
             v.z += v.vz * dt
             tmpPos[0] = v.x
             tmpPos[1] = v.z
-            val hit = world.resolveCollisions(tmpPos, v.kind.halfWidth + 0.35f)
+            val hit = world.resolveCollisions(tmpPos, v.kind.halfWidth + 0.35f, v.y)
             v.x = tmpPos[0]
             v.z = tmpPos[1]
             if (hit != null) {
-                // Slide around buildings when chasing
-                v.yaw += 0.9f * dt * 2.5f
+                // Smart perpendicular dodge around building corners
+                val slideDir = if (diff >= 0f) 1f else -1f
+                v.yaw += slideDir * 1.6f * dt * 2.5f
             }
             v.y = world.getGroundHeightAt(v.x, v.z, v.y)
         } else {
@@ -1900,11 +1986,34 @@ class CitySimulation(
             }
         }
 
-        // Cool down if no patrol car is close
-        val closestPatrol = vehicles
-            .filter { it.role == VehicleRole.PATROL }
+        // Real Police Arrest / BUSTED Check!
+        val closestOfficer = vehicles
+            .filter { (it.role == VehicleRole.PATROL || it.role == VehicleRole.SWAT_UNIT) && !it.destroyed }
             .minOfOrNull { hypot(it.x - player.x, it.z - player.z) } ?: 999f
-        if (closestPatrol > 38f) {
+        val pv = getPlayerVehicle()
+        val playerSafeHigh = pv?.kind?.isHeli == true && player.y > 10f
+        val canBeArrested = !playerSafeHigh && (pv == null || pv.speed < 11.5f)
+        val arrestRange = if (pv == null) 8.4f else 7.6f
+        if (heatLevel >= 1 && closestOfficer < arrestRange && canBeArrested && player.y < 6f) {
+            arrestProgress = (arrestProgress + dt * (0.38f + heatLevel * 0.05f)).coerceAtMost(1f)
+            if (arrestProgress >= 1f) {
+                busted = true
+                cash = (cash - 150).coerceAtLeast(0)
+                heatLevel = 0
+                heatPoints = 0f
+                arrestProgress = 0f
+                input.gas = false; input.brake = false; input.nitro = false
+                input.steerLeft = false; input.steerRight = false
+                input.moveX = 0f; input.moveY = 0f
+                finishGame(rank = 4)
+                return
+            }
+        } else {
+            arrestProgress = (arrestProgress - dt * 0.55f).coerceAtLeast(0f)
+        }
+
+        // Cool down if no patrol car is close
+        if (closestOfficer > 38f) {
             heatDecayTimer -= dt
             if (heatDecayTimer <= 0f) {
                 heatLevel = (heatLevel - 1).coerceAtLeast(0)
@@ -2034,6 +2143,37 @@ class CitySimulation(
                     finishGame(rank = if (knockouts >= 5) 1 else 2)
                 }
             }
+            GameMode.CONQUEST -> {
+                modeTimer -= dt
+                var capturedCount = 0
+                for (tz in turfZones) {
+                    if (tz.captured) {
+                        capturedCount++
+                        score += (dt * 12f).toInt()
+                        continue
+                    }
+                    if (hypot(player.x - tz.x, player.z - tz.z) < 11f && player.y < 10f) {
+                        tz.progress = (tz.progress + dt * 0.28f).coerceAtMost(1f)
+                        if (tz.progress >= 1f) {
+                            tz.captured = true
+                            cash += 400
+                            addScore(600, "TURF ${tz.label} CAPTURED!", 0xFF00E5FF)
+                            onAudio(AudioEvent.CHECKPOINT, 0.8f)
+                            spawnShockwave(tz.x, 0.35f, tz.z, 14f, 0f, 0.92f, 1f)
+                        }
+                    } else {
+                        tz.progress = (tz.progress - dt * 0.08f).coerceAtLeast(0f)
+                    }
+                }
+                if (capturedCount == turfZones.size) {
+                    finishGame(rank = 1)
+                    return
+                }
+                if (modeTimer <= 0f) {
+                    modeTimer = 0f
+                    finishGame(rank = if (capturedCount >= 2) 1 else 2)
+                }
+            }
         }
     }
 
@@ -2041,7 +2181,7 @@ class CitySimulation(
         finished = true
         finalRank = rank
         screenState = ScreenState.RESULTS
-        onAudio(AudioEvent.VICTORY, 0.8f)
+        onAudio(if (busted) AudioEvent.BUSTED_STING else AudioEvent.VICTORY, 0.85f)
         val recordCb = onScoreRecord
         isNewRecord = recordCb?.invoke(gameMode, score, raceElapsed, cash) ?: false
     }
@@ -2244,6 +2384,11 @@ class CitySimulation(
             if (!carryingSwag) blips.add(RadarBlip(swagX, swagZ, RadarBlipKind.SWAG_BAG))
             blips.add(RadarBlip(swagBaseX, swagBaseZ, RadarBlipKind.SWAG_BASE))
         }
+        if (gameMode == GameMode.CONQUEST) {
+            for (tz in turfZones) {
+                if (!tz.captured) blips.add(RadarBlip(tz.x, tz.z, RadarBlipKind.TURF_ZONE))
+            }
+        }
         for (other in vehicles) {
             if (other.id == player.inVehicleId || other.destroyed) continue
             val kind = when {
@@ -2271,6 +2416,7 @@ class CitySimulation(
             GameMode.KINGPIN -> "${crownSeconds.toInt()}/${crownGoalSeconds.toInt()}s ♛" to if (crownHeldByPlayer) 0xFFFFC933L else 0xFFFF9B54L
             GameMode.SWAG -> (if (carryingSwag) "RETURN! " else "") + "SWAG $swagDelivered/$swagGoal" to if (carryingSwag) 0xFF00E5FFL else 0xFF2CE680L
             GameMode.BRAWL -> "KO $knockouts/$brawlKoGoal" to 0xFFFF2E93L
+            GameMode.CONQUEST -> "TURFS ${turfZones.count { it.captured }}/${turfZones.size}" to 0xFF00E5FFL
             else -> null to 0xFFFFC933L
         }
 
@@ -2318,6 +2464,8 @@ class CitySimulation(
             eventBannerColor = eventBannerColor,
             blips = blips,
             finished = finished,
+            busted = busted,
+            arrestProgress = arrestProgress,
             finalRank = finalRank,
             finalTimeSeconds = raceElapsed,
             isNewRecord = isNewRecord,

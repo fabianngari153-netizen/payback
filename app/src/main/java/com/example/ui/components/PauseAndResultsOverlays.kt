@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -179,6 +180,7 @@ fun ResultsOverlay(
 ) {
     val isRace = hud.mode == GameMode.RACE
     val headline = when {
+        hud.busted -> "BUSTED!"
         isRace && hud.finalRank == 1 -> "1ST PLACE!"
         isRace -> "FINISHED #${hud.finalRank}"
         hud.mode == GameMode.KINGPIN && hud.finalRank == 1 -> "KINGPIN CROWNED!"
@@ -187,12 +189,16 @@ fun ResultsOverlay(
         hud.mode == GameMode.SWAG -> "TIME'S UP"
         hud.mode == GameMode.BRAWL && hud.finalRank == 1 -> "KO CHAMPION!"
         hud.mode == GameMode.BRAWL -> "BRAWL COMPLETE"
+        hud.mode == GameMode.CONQUEST && hud.finalRank == 1 -> "TURF SECURED!"
+        hud.mode == GameMode.CONQUEST -> "TURF WAR OVER"
         else -> "RAMPAGE COMPLETE!"
     }
     val accent = when {
+        hud.busted -> SirenRed
         hud.finalRank == 1 && (hud.mode == GameMode.RACE || hud.mode == GameMode.KINGPIN) -> ArcadeGold
         hud.mode == GameMode.SWAG -> RepairGreen
         hud.mode == GameMode.BRAWL -> MagentaPulse
+        hud.mode == GameMode.CONQUEST -> ElectricCyan
         else -> NeonOrange
     }
 
@@ -217,8 +223,8 @@ fun ResultsOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Icon(
-                    imageVector = Icons.Default.EmojiEvents,
-                    contentDescription = null,
+                    imageVector = if (hud.busted) Icons.Default.Gavel else Icons.Default.EmojiEvents,
+                    contentDescription = if (hud.busted) "Arrested by police" else "Match trophy",
                     tint = accent,
                     modifier = Modifier.size(40.dp)
                 )
@@ -227,6 +233,13 @@ fun ResultsOverlay(
                     style = MaterialTheme.typography.headlineLarge.copy(fontSize = 26.sp),
                     color = accent
                 )
+                if (hud.busted) {
+                    Text(
+                        text = "METRO PD INTERCEPTED YOU • BAIL -$150",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SirenBlue
+                    )
+                }
                 if (hud.isNewRecord) {
                     Surface(
                         color = RepairGreen.copy(alpha = 0.2f),
@@ -257,7 +270,11 @@ fun ResultsOverlay(
                             value = if (isRace) String.format(Locale.US, "%.1fs", hud.finalTimeSeconds) else "${hud.score}",
                             valueColor = TextPrimary
                         )
-                        StatRow(label = "CASH EARNED", value = "+$${hud.cash}", valueColor = RepairGreen)
+                        StatRow(
+                            label = if (hud.busted) "BAIL FINE" else "CASH EARNED",
+                            value = if (hud.busted) "-$150" else "+$${hud.cash}",
+                            valueColor = if (hud.busted) SirenRed else RepairGreen
+                        )
                         if (hud.mode == GameMode.BRAWL) {
                             StatRow(label = "KNOCKOUTS", value = "${hud.knockouts}", valueColor = MagentaPulse)
                         } else {

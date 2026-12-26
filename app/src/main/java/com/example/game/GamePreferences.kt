@@ -35,6 +35,10 @@ class GamePreferences(context: Context) {
         get() = prefs.getInt("best_brawl", 0)
         set(value) = prefs.edit().putInt("best_brawl", value).apply()
 
+    var bestConquestScore: Int
+        get() = prefs.getInt("best_conquest", 0)
+        set(value) = prefs.edit().putInt("best_conquest", value).apply()
+
     var paintId: Int
         get() = prefs.getInt("paint_id", 0)
         set(value) = prefs.edit().putInt("paint_id", value).apply()
@@ -86,5 +90,6 @@ class GamePreferences(context: Context) {
         GameMode.KINGPIN -> bestKingpinScore
         GameMode.SWAG -> bestSwagDeliveries
         GameMode.BRAWL -> bestBrawlKos
+        GameMode.CONQUEST -> bestConquestScore
     }
 }

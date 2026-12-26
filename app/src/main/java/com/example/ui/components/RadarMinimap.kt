@@ -115,7 +115,8 @@ fun RadarMinimap(
                     blip.kind == RadarBlipKind.GARAGE ||
                     blip.kind == RadarBlipKind.CROWN ||
                     blip.kind == RadarBlipKind.SWAG_BAG ||
-                    blip.kind == RadarBlipKind.SWAG_BASE
+                    blip.kind == RadarBlipKind.SWAG_BASE ||
+                    blip.kind == RadarBlipKind.TURF_ZONE
                 if (isObjective) {
                     if (distSq > maxR * maxR) {
                         val d = kotlin.math.sqrt(distSq)
@@ -165,6 +166,11 @@ fun RadarMinimap(
                     RadarBlipKind.SWAG_BASE -> {
                         drawCircle(ElectricCyan.copy(alpha = 0.40f), radius = 8.6f, center = Offset(bx, by))
                         drawCircle(ElectricCyan, radius = 4.8f, center = Offset(bx, by))
+                    }
+                    RadarBlipKind.TURF_ZONE -> {
+                        val zoneCol = if (flashRed) ElectricCyan else ArcadeGold
+                        drawCircle(zoneCol.copy(alpha = 0.36f), radius = 8.8f, center = Offset(bx, by))
+                        drawCircle(zoneCol, radius = 4.6f, center = Offset(bx, by))
                     }
                 }
             }

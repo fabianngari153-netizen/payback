@@ -51,12 +51,24 @@ class CityWorld(
         return false
     }
 
-    /** Returns ground height at (x, z), smoothly elevated on stunt ramps. */
+    /** Returns ground height at (x, z), smoothly elevated on stunt ramps AND solid building rooftops! */
     fun getGroundHeightAt(x: Float, z: Float, currentY: Float = 0f): Float {
         var h = when {
             isOnRoad(x, z) -> CityConfig.ROAD_Y
             isOnSidewalk(x, z) -> CityConfig.SIDEWALK_Y
             else -> CityConfig.GROUND_Y
+        }
+
+        // Solid rooftop landing surface on every building!
+        for (b in buildings) {
+            val hw = b.width * 0.5f + 0.35f
+            val hd = b.depth * 0.5f + 0.35f
+            if (abs(x - b.x) <= hw && abs(z - b.z) <= hd) {
+                val roofY = b.height + CityConfig.SIDEWALK_Y + 0.70f
+                if (currentY >= roofY - 2.2f && roofY > h) {
+                    h = roofY
+                }
+            }
         }
 
         // Ramp elevation check
@@ -97,8 +109,8 @@ class CityWorld(
         return null
     }
 
-    /** Push circle (x, z, radius) out of buildings and world boundaries. Returns collision impulse normal if hit. */
-    fun resolveCollisions(pos: FloatArray, radius: Float): FloatArray? {
+    /** Push circle (x, z, radius) out of buildings below currentY and world boundaries. */
+    fun resolveCollisions(pos: FloatArray, radius: Float, currentY: Float = 0f): FloatArray? {
         var hitNx = 0f
         var hitNz = 0f
         var hit = false
@@ -116,8 +128,10 @@ class CityWorld(
             pos[1] = limit; hitNz = -1f; hit = true
         }
 
-        // Building AABB vs circle
+        // Building AABB vs circle (skip buildings when above their roof lip so helicopters can land & players can walk on roofs!)
         for (b in buildings) {
+            val roofY = b.height + CityConfig.SIDEWALK_Y + 0.70f
+            if (currentY >= roofY - 1.8f) continue
             val hw = b.width * 0.5f
             val hd = b.depth * 0.5f
             val closestX = pos[0].coerceIn(b.x - hw, b.x + hw)
